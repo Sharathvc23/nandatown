@@ -71,6 +71,19 @@ part containing the JSON quote on each attempt. Multiple text parts or a task
 still marked `working` do not meet that contract. This is a small synthetic
 workflow, not a universal A2A output rule.
 
+Town sends `message/send` to the JSON-RPC endpoint your card declares, so give
+`--url` the address your card is served from, not the RPC path. It takes, in
+order: a `supportedInterfaces` entry with `protocolBinding: JSONRPC` and
+`protocolVersion: 0.3`, then the 0.3 top-level `url` (unless
+`preferredTransport` names another transport), then a JSONRPC interface at
+another version, noting that Town still sends the 0.3 method. A declared
+endpoint is followed only on the same scheme, host and port as `--url` and
+only if it holds no credentials: a card cannot send Town elsewhere or give it
+credentials to present. Anything not followed is listed with its reason, and
+with nothing to follow Town posts to `--url` itself, as before. The bundle's
+`invocation_target` event records what was invoked and why. Credentials in
+`--url` go only to `--url` itself, not to a different endpoint the card names.
+
 An endpoint behind basic authentication can take its credentials in the URL,
 as `http://user:password@host:port`. Town sends them to that endpoint as
 written, and never prints or records the credentials it recognises: output,
