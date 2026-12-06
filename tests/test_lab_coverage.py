@@ -42,6 +42,11 @@ NATIVE_SCENARIO_STAGES = {
     "registry_eviction": {
         "forgery_detected", "listing_intact", "honest_trade_completed",
     },
+    "lone_observer": {
+        "observations_filed", "quorum_true", "lie_outvoted",
+        "outsider_weightless", "acted_on_agreed_fact",
+        "honest_trade_completed",
+    },
 }
 ADAPTED_STAGES = {
     "population_active", "discovery", "messages_flowed", "task_completed",
@@ -134,6 +139,7 @@ def test_declared_privacy_rejects_an_unredacted_event():
     ("capability_spoofing", NATIVE_SCENARIO_STAGES["capability_spoofing"]),
     ("capped_influence", NATIVE_SCENARIO_STAGES["capped_influence"]),
     ("registry_eviction", NATIVE_SCENARIO_STAGES["registry_eviction"]),
+    ("lone_observer", NATIVE_SCENARIO_STAGES["lone_observer"]),
 ])
 def test_healthy_native_scenarios_emit_their_literal_stage_set(name, expected):
     """Deleting a required native check must fail against this fixed matrix."""

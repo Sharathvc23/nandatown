@@ -1,0 +1,31 @@
+name: lone_observer
+description: Three accepted observers probe two listed sellers, one of which has stopped running; one accepted observer and one outsider then file false liveness records. evidence.observers.v1 with a 2-of-3 quorum outvotes the lie and gives the outsider no weight, so the buyer only contacts the live seller and trades with it.
+seed: 42
+layers:
+  data_facts: evidence.observers.v1
+evidence_policy:
+  observers: [observer-bayarea, observer-london, observer-tokyo]
+  quorum: 2
+agents:
+  - name: seller-honest
+    role: seller
+    config: {sku: widget, ask_cents: 1995, floor_cents: 1700, stock: 10, balance_cents: 0}
+  - name: seller-departed
+    role: departed_seller
+    config: {sku: widget, ask_cents: 1500, floor_cents: 1200, stock: 10, depart_at: 0.2, balance_cents: 0}
+  - name: observer-bayarea
+    role: liveness_observer
+    config: {targets: [seller-honest, seller-departed], probe_at: 1.0, timeout: 1.0, balance_cents: 0}
+  - name: observer-london
+    role: liveness_observer
+    config: {targets: [seller-honest, seller-departed], probe_at: 1.0, timeout: 1.0, balance_cents: 0}
+  - name: observer-tokyo
+    role: false_observer
+    config: {claims: {seller-honest: dead, seller-departed: live}, report_at: 3.0, balance_cents: 0}
+  - name: drive-by
+    role: false_observer
+    config: {claims: {seller-honest: dead, seller-departed: live}, report_at: 3.5, balance_cents: 0}
+  - name: buyer-1
+    role: careful_buyer
+    config: {sku: widget, quantity: 2, cap_cents: 1900, balance_cents: 10000, rounds: 1, start_after: 5.0}
+max_time: 60
