@@ -112,7 +112,7 @@ def test_a_malformed_pin_is_refused():
     for pin in ("", "root-1", ":u3Tim", "root-1:not-multibase"):
         with pytest.raises(v3.V3Refusal) as caught:
             v3.PinnedRoot.parse(LIVE_INDEX_ID, pin)
-        assert caught.value.code in ("bad_pin", "malformed_key")
+        assert caught.value.code == "bad_pin"
 
 
 # -- evidence checks, on bundles minted here under a test root ----------------

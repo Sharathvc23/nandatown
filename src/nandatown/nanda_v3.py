@@ -147,7 +147,11 @@ def public_key_text(key: Ed25519PrivateKey | Ed25519PublicKey) -> str:
 
 
 def _public_key(text: str, code: str) -> Ed25519PublicKey:
-    raw = b64url_decode(text)
+    """Decode a key, refusing with ``code`` however it is malformed."""
+    try:
+        raw = b64url_decode(text)
+    except V3Refusal as refusal:
+        raise V3Refusal(code, refusal.detail) from None
     try:
         return Ed25519PublicKey.from_public_bytes(raw)
     except ValueError as exc:
