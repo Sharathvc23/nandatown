@@ -413,12 +413,18 @@ def verify_sth(sth: Any, pin: PinnedRoot) -> None:
 
 
 def verify_bundle(bundle: Any, pin: PinnedRoot, *,
+                  name: str | None = None,
                   now: datetime | None = None,
                   key_window: tuple[str | None, str | None] | None = None,
                   ) -> VerifiedRecord:
     """Verify a ``/v1/resolve`` bundle (record, leaf_index, inclusion_proof,
     sth, evidence) under ``pin``. Raises :class:`V3Refusal` on the first
-    check that fails, in the order a verifier must make them."""
+    check that fails, in the order a verifier must make them.
+
+    ``name`` is the identifier the caller asked for. Every check below holds
+    for a genuine record of *some* name, so an index answering one name with
+    another's record passes them all; only comparing against the request
+    catches that. Callers that resolve a name must pass it."""
     if not isinstance(bundle, dict):
         raise V3Refusal("malformed_bundle", "not a JSON object")
     record, sth, evidence = (bundle.get("record"), bundle.get("sth"),
@@ -437,6 +443,9 @@ def verify_bundle(bundle: Any, pin: PinnedRoot, *,
         raise V3Refusal("malformed_record", "seq must be a positive integer")
     if (record["prev"] is None) != (seq == 1):
         raise V3Refusal("malformed_record", "prev must be null iff seq is 1")
+    if name is not None and record["id"] != name:
+        raise V3Refusal("served_name_mismatch",
+                        "the index answered with another name's record")
 
     verify_record_signature(record, pin)
     issued = parse_time(record["issued_at"], "issued_at")

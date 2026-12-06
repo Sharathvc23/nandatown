@@ -90,6 +90,17 @@ def test_another_root_key_or_index_is_refused():
         "urn:nanda-index:elsewhere", LIVE_PIN)) == "audience_mismatch"
 
 
+def test_a_genuine_record_for_another_name_is_refused():
+    """Every other check holds for a real record of some other name; only
+    the requested name tells the two apart."""
+    bundle = live_bundle()
+    name = bundle["record"]["id"]
+    assert v3.verify_bundle(bundle, live_pin(), name=name,
+                            now=LIVE_NOW).id == name
+    other = name.rsplit("/", 1)[0] + "/someone-else"
+    assert refusal(bundle, name=other) == "served_name_mismatch"
+
+
 def test_liveness_and_key_window_are_their_own_refusals():
     late = datetime(2026, 12, 9, tzinfo=timezone.utc)
     assert refusal(live_bundle(), now=late) == "record_not_live"
@@ -297,6 +308,19 @@ def test_the_address_comes_from_the_verified_record_not_the_card():
     publish(engine, "honest")
     registry.cards["honest"]["card"]["name"] = "operator"
     assert registry.names_with("sell.widget") == ["honest"]
+
+
+def test_an_index_answering_with_another_names_record_is_refused():
+    engine = town()
+    registry = engine.layers["registry"]
+    publish(engine, "honest")
+    publish(engine, "other")
+    honest = registry.cards["honest"]["id"]
+    other = registry.cards["other"]["id"]
+    genuine = registry.serve
+    registry.serve = lambda nid: genuine(other if nid == honest else nid)
+    assert registry.names_with("sell.widget") == ["other"]
+    assert refusals(engine) == ["served_name_mismatch"]
 
 
 def test_the_scenario_passes_and_its_control_fails(tmp_path):

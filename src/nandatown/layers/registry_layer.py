@@ -362,7 +362,8 @@ class NandaV3Index:
             return None
         try:
             self._check_append_only(bundle["sth"])
-            return v3.verify_bundle(bundle, self.pin, now=self._when())
+            return v3.verify_bundle(bundle, self.pin, name=nid,
+                                    now=self._when())
         except v3.V3Refusal as refusal:
             record = bundle["record"]
             self.engine.emit("town", "resolution_refused", nid, {
