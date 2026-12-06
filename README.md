@@ -93,9 +93,9 @@ The Lab has twelve replaceable protocol layers. Track uses the mailbox contract 
 |---|---|---|
 | transport | memory.v1 | delivers envelopes, injects drop, duplicate, delay, and rate faults |
 | communication | envelope.v1 | message envelopes, conversation ids, correlation |
-| identity | keys.v1 | per-agent keys and AgentFacts-style cards |
+| identity | keys.v1 | per-agent keys and AgentFacts-style cards; `didkey.v1` gives each agent an Ed25519 key pair and puts its did:key on the card |
 | registry | index.v1 | the town's internal index: publish cards, look up capabilities |
-| auth (authorization) | hmac.v1 | signs and verifies messages and cards; forged senders fail |
+| auth (authorization) | hmac.v1 | signs and verifies messages and cards; forged senders fail; `ed25519.v1` verifies from the public key alone, so a verifier cannot sign |
 | trust | reputation.v1 | receipt-driven reputation with a public formula; `reputation.capped.v1` caps any one observer's influence |
 | payments | ledger.v1 | balances, transfers, escrow; money is conserved |
 | coordination | contractnet.v1 | announce, bid, award, with late bids rejected |
@@ -146,6 +146,8 @@ nandatown run auction --seed 7
 | capped_influence_uncapped_control | the same scenario with trust left at reputation.v1: the run FAILS on purpose, showing that one voice that never trades can bury an honest seller |
 | registry_eviction | a rival republishes the honest seller's card under its name with the wrong key; with `index.owned.v1` the forged card is refused, the honest listing survives, and the honest seller is paid |
 | registry_eviction_unowned | the same scenario on the default `index.v1`: the forged card replaces the verified one, the buyer only finds the rival, and the run FAILS on purpose |
+| verifier_cannot_forge | a rival that verifies other agents' cards signs a card in the honest seller's name with the verification key it holds; with `didkey.v1` and `ed25519.v1` that key is public, the forged card is refused, and the honest seller is paid |
+| verifier_cannot_forge_hmac | the same scenario with auth left at `hmac.v1`, where the verification key is the seller's own secret: the forged card is accepted as the owner's update, the listing disappears, and the run FAILS on purpose |
 
 Every scenario also gets two standing checks: the ledger conserved money across every movement, and no redacted field leaked into the exported records.
 

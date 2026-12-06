@@ -65,6 +65,10 @@ STAGE_MEANING = {
                         " refused",
     "listing_intact": "a quote request reached the honest seller after"
                       " the forged card",
+    "forgery_attempted": "the insider signed a card with the seller's"
+                         " verification key",
+    "forgery_refused": "the card signed with a verification key was"
+                       " refused",
     "ledger_conserved": "money was conserved across every movement",
     "privacy": "declared private fields never left the run",
     "resolution": "the subject was found through the declared path",
