@@ -23,6 +23,7 @@ import sys
 import time
 import uuid
 from contextlib import ExitStack
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -514,13 +515,106 @@ def _resolve(recorder: _Recorder, url: str | None, index_file: str | None,
     return url, None
 
 
+KEY_NAME_PREFIX = "urn:ai:key:"
+
+
+def _resolve_nanda_v3(recorder: _Recorder, index_url: str | None,
+                      index_id: str | None, index_root: str | None,
+                      name: str | None, http: httpx.Client | None, *,
+                      max_response_bytes: int, timeout_seconds: float,
+                      now: datetime | None) -> str | None:
+    """The A2A endpoint a NANDA Index v3 name points at, or None.
+
+    Nothing in the record is used until it verifies under the pinned root
+    (see :mod:`nandatown.nanda_v3_client`). Every refusal is a
+    resolution_failed with its own code, and no other locator is tried in
+    its place: a name that does not verify is a failed resolution, never a
+    reason to fall back to a URL.
+    """
+    from . import nanda_v3 as v3
+    from .nanda_v3_client import A2A_CARD_MEDIA_TYPE, resolve_name
+
+    recorder.withhold_credentials_of(index_url)
+    recorder.intend("town-requester", "resolve",
+                    {"nanda_index": index_url, "index_id": index_id,
+                     "index_root": index_root, "name": name})
+    subject = _subject_label(None, name) or "?"
+
+    def fail(code: str, detail: str, **extra: Any) -> None:
+        recorder.emit("town-requester", "resolution_failed", subject,
+                      {"reason": f"{code}: {detail}" if detail else code,
+                       "code": code, "kind": "nanda-v3", **extra})
+
+    if not _is_endpoint_url(index_url):
+        return fail("index_url_invalid",
+                    "expected the index as an absolute http(s) URL")
+    if not isinstance(name, str) or not name.startswith(KEY_NAME_PREFIX):
+        return fail("name_not_key_derived",
+                    f"expected a {KEY_NAME_PREFIX}<subject key> name, the"
+                    " one namespace a reader can check without trusting"
+                    " the index")
+    try:
+        pin = v3.PinnedRoot.parse(index_id or "", index_root or "")
+    except v3.V3Refusal as refusal:
+        return fail(refusal.code, refusal.detail)
+    try:
+        resolution = resolve_name(
+            index_url, pin, name, http=http,
+            max_response_bytes=max_response_bytes,
+            timeout_seconds=timeout_seconds, now=now)
+    except v3.V3Refusal as refusal:
+        return fail(refusal.code, refusal.detail)
+    verified = resolution.record
+    facts = {"index": index_url, "index_id": pin.index_id,
+             "key_id": pin.key_id, "name": verified.id,
+             "seq": verified.seq, "record_hash": verified.record_hash,
+             "leaf_index": verified.leaf_index,
+             "tree_size": verified.tree_size,
+             "root_hash": verified.root_hash,
+             "expires_at": verified.expires_at,
+             "next_hop": verified.next_hop,
+             "media_type": verified.media_type}
+    if verified.media_type != A2A_CARD_MEDIA_TYPE:
+        return fail("media_type_unsupported",
+                    f"the verified record points at"
+                    f" {verified.media_type!r}; Path tests an A2A agent,"
+                    f" which v3 lists as {A2A_CARD_MEDIA_TYPE!r}",
+                    verified=facts)
+    if not _is_endpoint_url(resolution.endpoint):
+        return fail("next_hop_invalid",
+                    "the verified next_hop is not an absolute http(s) URL",
+                    verified=facts)
+    # Chosen by the record's subject, so withheld like an index entry's URL.
+    recorder.withhold_credentials_of(verified.next_hop)
+    recorder.withhold_credentials_of(resolution.endpoint)
+    recorder.emit("town-requester", "resolution_hop", subject,
+                  {"kind": "nanda-v3", **facts, "url": resolution.endpoint})
+    return resolution.endpoint
+
+
 def run_path_test(subject_url: str | None, out_dir: str,
                   profile_ref: str | None = None,
                   pin_card_digest: str | None = None,
                   index_file: str | None = None,
                   agent_name: str | None = None,
-                  http: httpx.Client | None = None
+                  http: httpx.Client | None = None,
+                  *,
+                  nanda_index: str | None = None,
+                  index_id: str | None = None,
+                  index_root: str | None = None,
+                  index_http: httpx.Client | None = None,
+                  index_clock: datetime | None = None,
                   ) -> tuple[str, EvidenceResult]:
+    """Path-test one external A2A agent.
+
+    The subject is located by exactly one of: ``subject_url``; a pinned
+    local ``index_file`` entry named ``agent_name``; or a NANDA Index v3 at
+    ``nanda_index`` resolving the key-derived name ``agent_name``, verified
+    under ``index_id`` and the root key ``index_root`` (``<key_id>:<key>``)
+    before its next_hop is used. ``index_http`` replaces the index client
+    and ``index_clock`` the verification time, both for replaying recorded
+    index responses.
+    """
     from .a2a_adapter import (
         artifact_text, artifact_texts, fetch_card, send_message,
     )
@@ -533,6 +627,13 @@ def run_path_test(subject_url: str | None, out_dir: str,
     if index_file and not agent_name:
         raise ValueError("an index file needs an agent name to choose its"
                          " entry")
+    if nanda_index is not None and (subject_url or index_file):
+        raise ValueError("give one of a subject URL, an index file or a"
+                         " NANDA index, not several")
+    if nanda_index is not None and not (agent_name and index_id
+                                        and index_root):
+        raise ValueError("a NANDA index needs a name, an index id and a"
+                         " pinned root key")
     profile = get_path_profile(profile_ref or DEFAULT_PATH_PROFILE)
     strict_semantics = _strict_path_semantics(profile)
     run_id = "path-" + uuid.uuid4().hex[:12]
@@ -543,8 +644,14 @@ def run_path_test(subject_url: str | None, out_dir: str,
     response_budget = validate_response_budget(profile.limits.get(
         "max_response_bytes", DEFAULT_MAX_RESPONSE_BYTES))
 
-    url, index_digest = _resolve(recorder, subject_url, index_file,
-                                 agent_name)
+    if nanda_index is not None:
+        url, index_digest = _resolve_nanda_v3(
+            recorder, nanda_index, index_id, index_root, agent_name,
+            index_http, max_response_bytes=response_budget,
+            timeout_seconds=timeout, now=index_clock), None
+    else:
+        url, index_digest = _resolve(recorder, subject_url, index_file,
+                                     agent_name)
     pinned = pin_card_digest or index_digest
 
     with ExitStack() as clients:
@@ -701,6 +808,18 @@ def run_path_test(subject_url: str | None, out_dir: str,
     rerun_argv = ["nandatown", "test-agent"]
     if index_file:
         rerun_argv += ["--index", index_file, "--agent-name", str(agent_name)]
+    elif nanda_index is not None:
+        shown_index = str(nanda_index)
+        if has_credentials(nanda_index):
+            shown_index = "<operator-supplied-index-url>"
+            rerun_inputs["nanda_index"] = (
+                "the index URL with its credentials (credentials not"
+                " recorded; the index was"
+                f" {recorder.scrubber.labeller.label(nanda_index)})")
+        rerun_argv += ["--nanda-index", shown_index,
+                       "--index-id", str(index_id),
+                       "--index-root", str(index_root),
+                       "--name", str(agent_name)]
     else:
         if has_credentials(subject_url):
             # The credentials are not recorded, so the rerun cannot contain
@@ -737,6 +856,11 @@ def run_path_test(subject_url: str | None, out_dir: str,
                                  recorder.scrubber),
                 "profile": profile.ref,
                 "pinned_card_digest": pinned,
+                **({"nanda_index": {"index": scrub(nanda_index,
+                                                   recorder.scrubber),
+                                    "index_id": index_id,
+                                    "index_root": index_root}}
+                   if nanda_index is not None else {}),
                 "nonce": nonce,
                 "a2a_transport_policy": effective_policy(
                     response_budget, timeout, injected=http is not None,

@@ -80,7 +80,7 @@ That runs a Lab scenario instead: two sellers and a buyer discover each other th
 
 **The Track** runs separate participant processes against a SQLite-backed coordinator over real HTTP, with leases, fencing tokens, at-least-once delivery, and process crashes and restarts. Custom commands and plugins execute with the user's operating-system privileges: separate processes and state directories are not a sandbox for hostile code.
 
-**The Path** calls an already-running A2A endpoint, checks a versioned synthetic quote contract, and repeats the logical request to test its observed response. Town does not need the agent's model credentials. Direct URLs and a local JSON index fixture are supported; the fixture is not an integration with a deployed NANDA Index.
+**The Path** calls an already-running A2A endpoint, checks a versioned synthetic quote contract, and repeats the logical request to test its observed response. Town does not need the agent's model credentials. Direct URLs, a local JSON index fixture, and NANDA Index v3 key-derived names are supported. A v3 name is used only after its record and log proof verify under a root key you pin (`--nanda-index`, see [testing an existing agent](docs/testing-an-existing-agent.md)); the JSON fixture is not an integration with a deployed index.
 
 All three produce bundles for `report`, `verify`, `replay`, and `visualize`.
 Campaigns currently target Lab scenarios and Track profiles.
@@ -406,6 +406,8 @@ broke first?
 ```
 nandatown test-agent --url http://127.0.0.1:9999
 nandatown test-agent --index my-index.json --agent-name maya-seller --pin-card-digest sha256:...
+nandatown test-agent --nanda-index https://index.example --index-id urn:nanda-index:example \
+  --index-root root-1:u... --name urn:ai:key:u.../agent
 ```
 
 Your agent is already running; you migrate nothing and supply no model

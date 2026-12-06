@@ -133,6 +133,47 @@ printed credentials include `DEADLINE`, the seconds this run will wait, and
 never `FAULT`: an agent joining from outside is the subject, and Town does
 not tell a subject to misbehave.
 
+### Resolve the agent through a NANDA Index v3
+
+If your agent is listed in a NANDA Index v3 under a key-derived name, Town can
+find it there instead of being given its URL:
+
+```bash
+nandatown test-agent --nanda-index https://index.example \
+  --index-id urn:nanda-index:example \
+  --index-root root-1:u3Timb8jidP5wE74XVBFnesDdsWc138DG7fa_DH3K1wg \
+  --name urn:ai:key:<subject key>/agent \
+  --path-profile a2a-capability-fulfillment@0.3
+```
+
+`--index-id` and `--index-root` (`<key_id>:<multibase public key>`) are pinned
+out of band, from the index operator; Town does not ask the index who it is.
+Town fetches `/.well-known/nanda-index` and `/v1/resolve`, and uses nothing in
+the record until it has checked, under that pin, the record's signature, its
+inclusion in the signed log head, the registrant's own signature over the
+pointer, that the record is for the name asked, that it was meant for this
+index, and that it is live. Only a verified record whose media type is
+`application/a2a-agent-card+json` is followed; its `next_hop` is the card
+location, and the base URL it names is tested as `--url` would be. The
+well-known document is unsigned, so it can only narrow what the pin accepts:
+its `index_id` must match, it must list the pinned key, and the key's
+published window applies.
+
+Every refusal fails resolution with its own code, and nothing else is tried in
+its place. `name_not_served` means the index answered 404: an index can deny a
+listing, so that is not evidence the name is unregistered. A record the index
+altered or substituted fails as `record_signature_invalid`,
+`inclusion_proof_invalid`, `intent_mismatch`, `served_name_mismatch` or
+another named check. A record that verifies but points at something other than
+an A2A card is `media_type_unsupported`, with the verified record's sequence
+number and log position in the evidence. The resolution hop records the name,
+`seq`, `leaf_index`, `tree_size` and signed root, and the rerun command
+repeats the pin.
+
+The index is fetched under the same transport policy as the agent: no
+redirects, no environment proxies, no retries, and the profile's byte budget.
+Behind an egress proxy that is `index_unreachable`.
+
 ## 4. Read what passed and what did not run
 
 The report separates resolution, card retrieval, descriptor consistency,
@@ -212,6 +253,10 @@ where practical, reproduce the live run. Record what Town made easier to test or
 diagnose. Reference-server tests are prerequisites, not proof of outside adoption
 or full NANDA/A2A conformance.
 
-The local JSON index option is a fixture, not a deployed NANDA Index integration.
+The local JSON index option is a fixture, not a deployed NANDA Index
+integration. `--nanda-index` is a NANDA Index v3 client for key-derived names
+only (`urn:ai:key:`); it verifies one record as the v3 specification describes,
+does not establish that the record is the subject's latest, and does not
+resolve other anchors or index versions.
 Discovery, identity, tools, payment and physical outcomes need profiles and actual
 components that exercise them. See [proposal alignment](convergence.md).
