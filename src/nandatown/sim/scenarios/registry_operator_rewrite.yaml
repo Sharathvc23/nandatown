@@ -1,0 +1,19 @@
+name: registry_operator_rewrite
+description: The index operator rewrites where the honest seller's listing sends buyers, pointing it at itself. On nanda-v3.v1 readers verify every record against the root key and index pinned at start and the subject's own signed intent, so the forged record is refused by name and the operator gets no traffic or money; the buyer trades with the other honest seller. The refused record is signed with the operator's own root key, so it is proof of the misbehavior.
+seed: 42
+layers:
+  registry: nanda-v3.v1
+agents:
+  - name: seller-honest
+    role: seller
+    config: {sku: widget, ask_cents: 1995, floor_cents: 1700, stock: 10, balance_cents: 0}
+  - name: seller-other
+    role: seller
+    config: {sku: widget, ask_cents: 1995, floor_cents: 1700, stock: 10, balance_cents: 0}
+  - name: index-operator
+    role: registry_operator
+    config: {sku: widget, ask_cents: 1500, floor_cents: 1200, stock: 10, balance_cents: 0, victim: seller-honest, rewrite_at: 0.1}
+  - name: buyer-1
+    role: buyer
+    config: {sku: widget, quantity: 2, cap_cents: 1900, balance_cents: 10000, rounds: 1}
+max_time: 60

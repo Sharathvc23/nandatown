@@ -94,7 +94,7 @@ The Lab has twelve replaceable protocol layers. Track uses the mailbox contract 
 | transport | memory.v1 | delivers envelopes, injects drop, duplicate, delay, and rate faults |
 | communication | envelope.v1 | message envelopes, conversation ids, correlation |
 | identity | keys.v1 | per-agent keys and AgentFacts-style cards |
-| registry | index.v1 | the town's internal index: publish cards, look up capabilities |
+| registry | index.v1 | the town's internal index: publish cards, look up capabilities; `index.owned.v1` ties a listing to its key; `nanda-v3.v1` logs key-derived names before serving them and has every reader verify them, as NANDA Index v3 does |
 | auth (authorization) | hmac.v1 | signs and verifies messages and cards; forged senders fail |
 | trust | reputation.v1 | receipt-driven reputation with a public formula; `reputation.capped.v1` caps any one observer's influence |
 | payments | ledger.v1 | balances, transfers, escrow; money is conserved |
@@ -146,6 +146,8 @@ nandatown run auction --seed 7
 | capped_influence_uncapped_control | the same scenario with trust left at reputation.v1: the run FAILS on purpose, showing that one voice that never trades can bury an honest seller |
 | registry_eviction | a rival republishes the honest seller's card under its name with the wrong key; with `index.owned.v1` the forged card is refused, the honest listing survives, and the honest seller is paid |
 | registry_eviction_unowned | the same scenario on the default `index.v1`: the forged card replaces the verified one, the buyer only finds the rival, and the run FAILS on purpose |
+| registry_operator_rewrite | the index operator points the honest seller's listing at itself; with `nanda-v3.v1` every reader verifies the record against the pinned root key and the subject's own signed intent, the forged record is refused by name, and the operator gets no traffic or money |
+| registry_operator_rewrite_owned | the same rewrite on `index.owned.v1`, which trusts the host that runs it: the buyer is diverted to the operator and pays it, and the run FAILS on purpose |
 
 Every scenario also gets two standing checks: the ledger conserved money across every movement, and no redacted field leaked into the exported records.
 
