@@ -522,7 +522,8 @@ def run_path_test(subject_url: str | None, out_dir: str,
                   http: httpx.Client | None = None
                   ) -> tuple[str, EvidenceResult]:
     from .a2a_adapter import (
-        artifact_text, artifact_texts, fetch_card, send_message,
+        artifact_text, artifact_texts, fetch_card, invocation_target,
+        send_message,
     )
 
     if subject_url and index_file:
@@ -572,6 +573,9 @@ def run_path_test(subject_url: str | None, out_dir: str,
                               {"reason": str(exc)})
 
         if card_ok and not descriptor_mismatch:
+            choice = invocation_target(url, card)
+            recorder.emit("town-requester", "invocation_target", url,
+                          {k: v for k, v in choice.items() if k != "path"})
             order_id = f"order-{nonce}"
             request_body = dict(profile.request, request_id=order_id,
                                 nonce=nonce)
@@ -591,7 +595,8 @@ def run_path_test(subject_url: str | None, out_dir: str,
                     task = send_message(url, json.dumps(request_body),
                                         http=client,
                                         max_response_bytes=response_budget,
-                                        timeout_seconds=timeout)
+                                        timeout_seconds=timeout,
+                                        path=choice["path"])
                     status = task.get("status", {})
                     if strict_semantics:
                         state = (status.get("state")

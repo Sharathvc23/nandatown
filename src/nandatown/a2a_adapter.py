@@ -30,6 +30,9 @@ from .a2a_transport import (
 )
 
 CARD_PATHS = ["/.well-known/agent-card.json", "/.well-known/agent.json"]
+# Town speaks the A2A 0.3 JSON-RPC method message/send.
+TOWN_PROTOCOL_VERSION = "0.3"
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
 def build_agent_card(base_url: str) -> dict[str, Any]:
@@ -181,10 +184,120 @@ def fetch_card(base_url: str,
     raise ValueError("a2a_card_missing")
 
 
+def _endpoint(value: object) -> tuple[httpx.URL, tuple[str, str, int]] | None:
+    """An absolute http(s) URL and its origin, or None if value is not one.
+
+    The parts are read inside the guard: httpx decodes a punycode host only
+    when asked, and a malformed one raises there."""
+    if not isinstance(value, str) or any(ch.isspace() for ch in value):
+        return None
+    try:
+        url = httpx.URL(value)
+        if url.scheme not in _DEFAULT_PORTS or not url.host:
+            return None
+        port = url.port or _DEFAULT_PORTS[url.scheme]
+        if not 1 <= port <= 65535:
+            return None
+        return url, (url.scheme, url.host.lower(), port)
+    except (httpx.InvalidURL, UnicodeError):
+        return None
+
+
+def _is_jsonrpc(entry: object) -> bool:
+    return (isinstance(entry, dict)
+            and isinstance(entry.get("protocolBinding"), str)
+            and entry["protocolBinding"].upper() == "JSONRPC")
+
+
+def invocation_target(subject_url: str, card: Any) -> dict[str, Any]:
+    """Where message/send goes, chosen from the card the subject served.
+
+    A card declares its JSON-RPC endpoint: an A2A 1.0 card in
+    ``supportedInterfaces``, a 0.3 card in its top-level ``url`` (JSON-RPC
+    unless ``preferredTransport`` says otherwise). In order, Town takes a
+    JSONRPC interface at protocol version 0.3, then the 0.3 ``url``, then a
+    JSONRPC interface at another version (noted: Town still sends the 0.3
+    method). Entries of the wrong shape are skipped and counted.
+
+    The card is the subject's own, untrusted, statement. A declared
+    endpoint is followed only on the subject's origin (scheme, host, port)
+    and only if it carries no credentials, so a card cannot send Town to
+    another host or hand it credentials to present. One that is not
+    followed is listed with its reason. With nothing to follow, Town posts
+    to the subject URL as it always has; an endpoint equal to the subject
+    URL is posted to exactly as before too.
+
+    Returns the record for the evidence plus ``path``: what to post to,
+    either ``"/"`` (the subject URL itself) or the absolute endpoint.
+    """
+    subject = _endpoint(subject_url)
+    choice: dict[str, Any] = {"source": "subject", "url": subject_url,
+                              "protocol_version": None, "path": "/"}
+    if subject is None or not isinstance(card, dict):
+        return choice
+    listed = card.get("supportedInterfaces")
+    listed = listed if isinstance(listed, list) else []
+
+    def version_of(entry: dict[str, Any]) -> str | None:
+        value = entry.get("protocolVersion")
+        return value if isinstance(value, str) else None
+
+    candidates: list[tuple[object, str, str | None]] = [
+        (entry.get("url"), "supportedInterfaces", TOWN_PROTOCOL_VERSION)
+        for entry in listed
+        if _is_jsonrpc(entry) and version_of(entry) == TOWN_PROTOCOL_VERSION]
+    transport = card.get("preferredTransport")
+    if "url" in card and (transport is None or (
+            isinstance(transport, str) and transport.upper() == "JSONRPC")):
+        candidates.append((card["url"], "url", TOWN_PROTOCOL_VERSION))
+    candidates += [
+        (entry.get("url"), "supportedInterfaces", version_of(entry))
+        for entry in listed
+        if _is_jsonrpc(entry) and version_of(entry) != TOWN_PROTOCOL_VERSION]
+
+    not_followed: list[dict[str, Any]] = []
+    ignored = 0
+    subject_url_parsed, subject_origin = subject
+    for value, source, version in candidates:
+        parsed = _endpoint(value)
+        if parsed is None:
+            ignored += 1
+            continue
+        url, origin = parsed
+        if url.userinfo:
+            # Not echoed: the URL carries the credentials.
+            not_followed.append({"source": source,
+                                 "reason": "a2a_interface_has_credentials"})
+            continue
+        if origin != subject_origin:
+            not_followed.append({"source": source, "url": value,
+                                 "reason": "a2a_interface_cross_origin"})
+            continue
+        same_as_subject = (url.path.rstrip("/")
+                           == subject_url_parsed.path.rstrip("/")
+                           and url.query == subject_url_parsed.query)
+        choice = {"source": source, "url": value,
+                  "protocol_version": version,
+                  "path": "/" if same_as_subject else value}
+        if version != TOWN_PROTOCOL_VERSION:
+            choice["note"] = (f"the card declares JSON-RPC version"
+                              f" {version!r} here; Town sends the"
+                              f" {TOWN_PROTOCOL_VERSION} method message/send")
+        break
+    if not_followed:
+        choice["not_followed"] = not_followed
+    if ignored:
+        choice["ignored_entries"] = ignored
+    return choice
+
+
 def send_message(base_url: str, text: str,
                  http: httpx.Client | None = None, *,
                  max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
-                 timeout_seconds: float = 30.0) -> dict[str, Any]:
+                 timeout_seconds: float = 30.0,
+                 path: str = "/") -> dict[str, Any]:
+    """POST message/send to ``path``: ``"/"`` is base_url itself, an
+    absolute URL (from :func:`invocation_target`) is used as given."""
     budget = validate_response_budget(max_response_bytes)
     request = {
         "jsonrpc": "2.0", "id": 1, "method": "message/send",
@@ -193,7 +306,7 @@ def send_message(base_url: str, text: str,
             "messageId": "m-" + uuid.uuid4().hex[:8],
             "parts": [{"kind": "text", "text": text}]}}}
     with a2a_client(base_url, http, timeout_seconds) as client:
-        payload = read_json(client, "POST", "/", payload=request,
+        payload = read_json(client, "POST", path, payload=request,
                             max_response_bytes=budget,
                             timeout_seconds=timeout_seconds,
                             success_statuses=range(200, 300))
@@ -257,12 +370,14 @@ def probe_endpoint(base_url: str, http: httpx.Client | None = None,
             report["problems"].append(f"agent card missing {field!r}")
     if not card.get("skills"):
         report["problems"].append("agent card declares no skills")
+    choice = invocation_target(base_url, card)
+    report["invocation"] = {k: v for k, v in choice.items() if k != "path"}
     try:
         task = send_message(
             base_url,
             json.dumps({"request_id": "probe-1", "sku": "widget",
                         "quantity": 2, "unit_price_cents": 1995}),
-            http=http)
+            http=http, path=choice["path"])
         report["task_state"] = task.get("status", {}).get("state")
         text = artifact_text(task)
         if redact:
