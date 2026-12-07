@@ -102,7 +102,7 @@ The Lab has twelve replaceable protocol layers. Track uses the mailbox contract 
 | negotiation | haggle.v1 | alternating offers to an auditable agreed price |
 | memory | kv.v1 | durable per-agent memory |
 | privacy | redact.v1 | declared fields never leave the run |
-| data_facts | evidence.v1 | signed one-observer, one-subject, one-time records |
+| data_facts | evidence.v1 | signed one-observer, one-subject, one-time records; `evidence.observers.v1` counts only the observers a scenario's `evidence_policy` accepts, one vote each, and needs a quorum to agree |
 
 ```
 nandatown layers
@@ -148,10 +148,12 @@ nandatown run auction --seed 7
 | registry_eviction_unowned | the same scenario on the default `index.v1`: the forged card replaces the verified one, the buyer only finds the rival, and the run FAILS on purpose |
 | verifier_cannot_forge | a rival that verifies other agents' cards signs a card in the honest seller's name with the verification key it holds; with `didkey.v1` and `ed25519.v1` that key is public, the forged card is refused, and the honest seller is paid |
 | verifier_cannot_forge_hmac | the same scenario with auth left at `hmac.v1`, where the verification key is the seller's own secret: the forged card is accepted as the owner's update, the listing disappears, and the run FAILS on purpose |
+| lone_observer | three accepted observers report two sellers' liveness, one of which has stopped running; one accepted observer and one outsider lie. With `evidence.observers.v1` and a 2-of-3 quorum the lie is outvoted, the outsider carries no weight, and the buyer trades only with the running seller |
+| lone_observer_single | the same scenario on the default `evidence.v1`, where the latest record is the fact whoever filed it: the lie filed last stands, the buyer contacts only the departed seller, and the run FAILS on purpose |
 
 Every scenario also gets two standing checks: the ledger conserved money across every movement, and no redacted field leaked into the exported records.
 
-A scenario is a short YAML file: agents and roles, the plugin per layer, the faults, the seed. Point `nandatown run path/to/your.yaml` at your own; `plugin_files:` in the YAML loads your own plugin and validator modules first.
+A scenario is a short YAML file: agents and roles, the plugin per layer, the faults, the seed. Point `nandatown run path/to/your.yaml` at your own; `plugin_files:` in the YAML loads your own plugin and validator modules first. `evidence_policy:` names the observers whose records count and the quorum that must agree; `evidence.observers.v1` refuses to start without one, and the default `evidence.v1` reports in every claim status that it does not enforce it.
 
 ## Track profiles
 

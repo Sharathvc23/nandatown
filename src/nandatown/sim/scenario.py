@@ -49,6 +49,37 @@ class FaultRule(BaseModel):
         return value
 
 
+class EvidencePolicy(BaseModel):
+    """Which observers' records count, and how many must agree.
+
+    Read by data_facts plugins that weigh evidence (evidence.observers.v1).
+    The default evidence.v1 does not enforce it, and says so in every
+    claim status it reports.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    observers: list[str] = Field(min_length=1)
+    quorum: int = Field(ge=1)
+
+    @field_validator("quorum", mode="before")
+    @classmethod
+    def _validate_quorum(cls, value):
+        if type(value) is not int:
+            raise ValueError("quorum must be an integer")
+        return value
+
+    @model_validator(mode="after")
+    def _quorum_reachable(self):
+        if len(set(self.observers)) != len(self.observers):
+            raise ValueError("evidence_policy observers must be distinct")
+        if self.quorum > len(self.observers):
+            raise ValueError(
+                f"quorum {self.quorum} exceeds the"
+                f" {len(self.observers)} accepted observers")
+        return self
+
+
 class ScenarioSpec(BaseModel):
     name: str
     description: str = ""
@@ -61,6 +92,7 @@ class ScenarioSpec(BaseModel):
     validator: str = ""
     plugin_files: list[str] = []
     adaptations: list[str] = []
+    evidence_policy: EvidencePolicy | None = None
 
     @model_validator(mode="after")
     def _fill_defaults(self):
@@ -72,6 +104,14 @@ class ScenarioSpec(BaseModel):
         self.layers = merged
         if not self.validator:
             self.validator = self.name
+        if self.evidence_policy is not None:
+            names = {agent.name for agent in self.agents}
+            unknown = [o for o in self.evidence_policy.observers
+                       if o not in names]
+            if unknown:
+                raise ValueError(
+                    f"evidence_policy names observers that are not agents"
+                    f" in this scenario: {unknown}")
         return self
 
 

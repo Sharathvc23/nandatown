@@ -12,10 +12,10 @@ from nandatown.sim.scenario import (
 
 ALL_SCENARIOS = ["marketplace", "auction", "voting", "consensus",
                  "supply_chain", "capability_spoofing", "capped_influence",
-                 "registry_eviction", "verifier_cannot_forge"]
+                 "registry_eviction", "verifier_cannot_forge", "lone_observer"]
 FAILING_SCENARIOS = ["capability_spoofing_weak_auth",
                      "capped_influence_uncapped_control", "registry_eviction_unowned",
-                     "verifier_cannot_forge_hmac"]
+                     "verifier_cannot_forge_hmac", "lone_observer_single"]
 
 
 def trace_of(spec):

@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import register
-from ..records import fingerprint
+from ..records import canonical_json, fingerprint
 
 
 class EvidenceError(Exception):
@@ -47,3 +47,31 @@ class EvidenceRecords:
 
     def about(self, subject: str) -> list[dict[str, Any]]:
         return [r for r in self.records if r["subject"] == subject]
+
+    def claim_status(self, subject: str, claim: str) -> dict[str, Any]:
+        """What this layer holds to be true about one claim.
+
+        evidence.v1 weighs no observer above another: the most recent
+        record about the claim is the fact, whoever filed it. A declared
+        evidence_policy is not enforced here, and the status says so.
+        """
+        records = [r for r in self.records
+                   if r["subject"] == subject and r["claim"] == claim]
+        status: dict[str, Any] = {
+            "subject": subject, "claim": claim,
+            "rule": "latest single record", "policy_enforced": False,
+            "status": "insufficient", "value": None,
+            "support": [], "dissent": [], "ignored": [],
+        }
+        if not records:
+            return status
+        latest = max(records, key=lambda r: (r["at"], self._order(r)))
+        held = canonical_json(latest["value"])
+        status.update(status="agreed", value=latest["value"],
+                      support=[latest["record_id"]])
+        status["dissent"] = [r["record_id"] for r in records
+                             if canonical_json(r["value"]) != held]
+        return status
+
+    def _order(self, record: dict[str, Any]) -> int:
+        return self.records.index(record)

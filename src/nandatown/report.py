@@ -69,6 +69,15 @@ STAGE_MEANING = {
                          " verification key",
     "forgery_refused": "the card signed with a verification key was"
                        " refused",
+    "observations_filed": "every accepted observer reported every"
+                          " seller's liveness",
+    "quorum_true": "the quorum of accepted observers held the true"
+                   " liveness of every seller",
+    "lie_outvoted": "an accepted observer lied and the buyer was still"
+                    " told the truth",
+    "outsider_weightless": "records from observers outside the policy"
+                           " carried no weight",
+    "acted_on_agreed_fact": "the buyer contacted only running sellers",
     "ledger_conserved": "money was conserved across every movement",
     "privacy": "declared private fields never left the run",
     "resolution": "the subject was found through the declared path",

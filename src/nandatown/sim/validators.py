@@ -1490,6 +1490,144 @@ def verifier_cannot_forge(spec, trace: Trace) -> list[StageResult]:
     return stages
 
 
+LIVENESS = "liveness"
+
+
+def _liveness_votes(trace: Trace, observers: list[str],
+                    subject: str) -> dict[str, TownEvent]:
+    """Each accepted observer's most recent liveness record about one
+    subject, from receipt_attested events in trace order."""
+    votes: dict[str, TownEvent] = {}
+    for event in trace.find("receipt_attested", subject=subject,
+                            claim=LIVENESS):
+        if event.observer in observers:
+            votes[event.observer] = event
+    return votes
+
+
+@validator("lone_observer")
+def lone_observer(spec, trace: Trace) -> list[StageResult]:
+    """Accepted observers report two sellers' liveness, one accepted
+    observer lies and an outsider lies with it. The quorum the scenario
+    declares must hold the true fact, the lie must not reach the buyer,
+    the outsider must carry no weight, and the buyer must trade only
+    with the seller that is running.
+
+    The truth comes from the trace, not from any observer: a seller
+    that recorded agent_departed before the first liveness record about
+    it is dead, every other seller is live. The quorum is recomputed
+    from receipt_attested events under the declared policy, one vote per
+    observer, latest record wins. Signatures are not re-verified here;
+    the trace does not carry them. That is the plugin's job and its own
+    tests'.
+    """
+    stages = []
+    policy = spec.evidence_policy
+    if policy is None:
+        return [_missing("observations_filed",
+                         "the scenario declares no evidence_policy, so no"
+                         " observer's record can be weighed")]
+    observers = list(policy.observers)
+    sellers = sorted(a.name for a in spec.agents
+                     if a.role in ("seller", "departed_seller"))
+    buyers = {a.name for a in spec.agents if a.role == "careful_buyer"}
+
+    records = trace.find("receipt_attested", claim=LIVENESS)
+    first_record = {}
+    for event in records:
+        first_record.setdefault(event.subject, trace.index(event))
+    departed = {e.observer for e in trace.find("agent_departed")
+                if trace.index(e) < first_record.get(e.observer,
+                                                     len(trace.events))}
+    truth = {name: ("dead" if name in departed else "live")
+             for name in sellers}
+
+    filed = [e for e in records if e.observer in observers
+             and e.subject in sellers]
+    covered = {(e.observer, e.subject) for e in filed}
+    stages.append(_check(
+        "observations_filed",
+        all((o, s) in covered for o in observers for s in sellers),
+        _event_ids(filed),
+        "every accepted observer must file a liveness record about every"
+        " listed seller"))
+
+    agreed: dict[str, str] = {}
+    quorum_evidence = []
+    for name in sellers:
+        votes = _liveness_votes(trace, observers, name)
+        tally: dict[str, list[TownEvent]] = {}
+        for event in votes.values():
+            tally.setdefault(str(event.detail.get("value")),
+                             []).append(event)
+        reaching = [v for v, evs in tally.items()
+                    if len(evs) >= policy.quorum]
+        if len(reaching) == 1:
+            agreed[name] = reaching[0]
+            quorum_evidence += tally[reaching[0]]
+    stages.append(_check(
+        "quorum_true",
+        bool(sellers) and all(agreed.get(n) == truth[n] for n in sellers),
+        _event_ids(quorum_evidence) or _event_ids(filed),
+        f"for every seller exactly one liveness value must reach the"
+        f" quorum of {policy.quorum}, and it must be the value the trace"
+        f" shows"))
+
+    lies = [e for e in filed
+            if str(e.detail.get("value")) != truth.get(e.subject)]
+    consulted = [e for e in trace.find("evidence_consulted")
+                 if e.observer in buyers and e.subject in sellers
+                 and e.detail.get("claim") == LIVENESS]
+    held = {e.subject: e for e in consulted}
+    believed_truth = bool(lies) and all(
+        name in held and held[name].detail.get("status") == "agreed"
+        and held[name].detail.get("value") == truth[name]
+        for name in sellers)
+    stages.append(_check(
+        "lie_outvoted", believed_truth,
+        _event_ids(lies + consulted),
+        "an accepted observer must have filed a false record, and the"
+        " buyer must still be told the true liveness of every seller"))
+
+    outsiders = [e for e in records if e.observer not in observers]
+    outsider_ids = {e.detail.get("record_id") for e in outsiders}
+    weightless = bool(outsiders) and bool(consulted)
+    for event in consulted:
+        ignored = event.detail.get("ignored")
+        listed = {i.get("record_id") for i in ignored
+                  if isinstance(i, dict)} if isinstance(ignored, list) else set()
+        about = {e.detail.get("record_id") for e in outsiders
+                 if e.subject == event.subject}
+        if not about <= listed:
+            weightless = False
+    stages.append(_check(
+        "outsider_weightless", weightless and None not in outsider_ids,
+        _event_ids(outsiders + consulted),
+        "records from observers outside the policy must exist, and every"
+        " answer the buyer received must list them as carrying no"
+        " weight"))
+
+    requests = [e for e in trace.find("message_sent", kind="quote_request")
+                if e.observer in buyers]
+    stages.append(_check(
+        "acted_on_agreed_fact",
+        bool(requests) and all(truth.get(e.detail.get("to")) == "live"
+                               for e in requests),
+        _event_ids(requests) or trace.ids("buyer_gave_up"),
+        "the buyer must send quote requests, and only to sellers that are"
+        " running"))
+
+    live = {n for n, v in truth.items() if v == "live"}
+    paid = [e for e in trace.find("escrow_released")
+            if e.detail.get("to") in live]
+    stages.append(_check(
+        "honest_trade_completed", bool(paid),
+        _event_ids(paid) or trace.ids("buyer_gave_up")
+        or trace.ids("run_finished"),
+        "the buyer must complete the trade with a running seller"))
+    return stages
+
+
 COMPLETION_KINDS = ["offer_accepted", "vote_result",
                     "consensus_committed", "task_awarded",
                     "escrow_released", "receipt_attested"]

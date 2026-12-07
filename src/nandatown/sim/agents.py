@@ -41,6 +41,10 @@ class SimAgent:
             return
         handler(msg)
 
+    def handle_ping(self, msg: dict[str, Any]) -> None:
+        """A running agent answers a liveness probe."""
+        self.api.reply(msg, "pong", {"nonce": msg["body"].get("nonce")})
+
 
 # -- marketplace -------------------------------------------------------
 
@@ -271,6 +275,99 @@ class Slanderer(SimAgent):
         if self.filed < self.config.get("reports", 5):
             self.api.later(self.config.get("interval", 0.5),
                            self.file_report)
+
+
+# -- observed liveness --------------------------------------------------
+
+
+@role("departed_seller")
+class DepartedSeller(Seller):
+    """Publishes a card, then stops running: from depart_at on it answers
+    nothing, liveness probes included, and its card stays listed."""
+
+    def on_start(self):
+        super().on_start()
+        self.departed = False
+        self.api.later(self.config.get("depart_at", 0.2), self.depart)
+
+    def depart(self):
+        self.departed = True
+        self.api.observe("agent_departed", self.name, {})
+
+    def on_message(self, msg):
+        if not self.departed:
+            super().on_message(msg)
+
+
+@role("liveness_observer")
+class LivenessObserver(SimAgent):
+    """Probes each target once and files what it saw: "live" for a target
+    that answered within the timeout, "dead" for one that did not."""
+
+    def on_start(self):
+        self.answered: set[str] = set()
+        self.api.register(["observe.liveness"])
+        self.api.later(self.config.get("probe_at", 1.0), self.probe)
+
+    def probe(self):
+        for target in self.config["targets"]:
+            self.api.send(target, "ping", {"nonce": f"{self.name}:{target}"})
+        self.api.later(self.config.get("timeout", 1.0), self.conclude)
+
+    def handle_pong(self, msg):
+        self.answered.add(msg["sender"])
+
+    def conclude(self):
+        for target in self.config["targets"]:
+            value = "live" if target in self.answered else "dead"
+            self.api.attest(target, "liveness", value)
+
+
+@role("false_observer")
+class FalseObserver(SimAgent):
+    """Files liveness records without probing anything: the values in its
+    claims config, at report_at. Nothing is forged; the records are
+    really its own, signed by its own key. The attack is the lie."""
+
+    def on_start(self):
+        self.api.register(["observe.liveness"])
+        self.api.later(self.config.get("report_at", 3.0), self.report)
+
+    def report(self):
+        for target, value in sorted(self.config["claims"].items()):
+            self.api.attest(target, "liveness", value)
+
+
+@role("careful_buyer")
+class CarefulBuyer(Buyer):
+    """A buyer that asks the evidence before it asks a seller: it only
+    sends quote requests to sellers whose liveness the data facts layer
+    reports as agreed "live"."""
+
+    def on_start(self):
+        self.round = 0
+        self.quotes: dict[str, int] = {}
+        self.active: dict[str, Any] = {}
+        self.released: set[str] = set()
+        self.api.register(["buy"])
+        self.api.later(self.config.get("start_after", 5.0), self.start_round)
+
+    def start_round(self):
+        self.round += 1
+        self.quotes = {}
+        cards = self.api.lookup(f"sell.{self.config['sku']}")
+        targets = []
+        for card in cards:
+            status = self.api.consult(card["name"], "liveness")
+            if status["status"] == "agreed" and status["value"] == "live":
+                targets.append(card["name"])
+        if not targets:
+            self.api.observe("buyer_gave_up", self.name,
+                            {"reason": "no seller agreed live"})
+            return
+        for t in targets[:2]:
+            self.api.send(t, "quote_request", {"sku": self.config["sku"]})
+        self.api.later(self.config.get("quotes_wait", 1.0), self.close_quotes)
 
 
 # -- auction -----------------------------------------------------------

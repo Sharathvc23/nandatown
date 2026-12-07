@@ -87,6 +87,7 @@ from . import (  # noqa: E402,F401
     communication,
     coordination,
     data_facts,
+    data_facts_observers,
     identity,
     identity_didkey,
     memory,

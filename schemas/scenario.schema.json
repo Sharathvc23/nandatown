@@ -24,6 +24,30 @@
       "title": "AgentSpec",
       "type": "object"
     },
+    "EvidencePolicy": {
+      "description": "Which observers' records count, and how many must agree.\n\nRead by data_facts plugins that weigh evidence (evidence.observers.v1).\nThe default evidence.v1 does not enforce it, and says so in every\nclaim status it reports.",
+      "properties": {
+        "observers": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Observers",
+          "type": "array"
+        },
+        "quorum": {
+          "minimum": 1,
+          "title": "Quorum",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "observers",
+        "quorum"
+      ],
+      "title": "EvidencePolicy",
+      "type": "object"
+    },
     "FaultRule": {
       "properties": {
         "action": {
@@ -89,6 +113,17 @@
       "default": "",
       "title": "Description",
       "type": "string"
+    },
+    "evidence_policy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EvidencePolicy"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "faults": {
       "default": [],

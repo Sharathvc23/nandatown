@@ -126,6 +126,16 @@ class TownAPI:
         return self._engine.layers["data_facts"].attest(
             self.name, subject, claim, value)
 
+    def consult(self, subject: str, claim: str) -> dict[str, Any]:
+        """Ask the data facts layer what it holds true about one claim,
+        and record the answer as this agent's observation."""
+        self._engine.record_intent(self.name, "consult",
+                                   {"subject": subject, "claim": claim})
+        status = self._engine.layers["data_facts"].claim_status(subject,
+                                                                claim)
+        self.observe("evidence_consulted", subject, dict(status))
+        return status
+
     def rate(self, subject: str, outcome: str) -> None:
         receipt = self.attest(subject, "trade.outcome", outcome)
         self._engine.layers["trust"].update(self.name, subject, outcome,
