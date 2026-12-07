@@ -1395,6 +1395,18 @@ def registry_eviction(spec, trace: Trace) -> list[StageResult]:
         "the forged card must be recorded as unverified or refused"))
 
     after = trace.index(forgeries[0]) if forgeries else len(trace.events)
+    stages.extend(_listing_survived(trace, victims, after, forgeries))
+    return stages
+
+
+def _listing_survived(trace: Trace, victims: set, after: int,
+                      forgeries: list[TownEvent]) -> list[StageResult]:
+    """Stages shared by the forgery scenarios: after the forgery at trace
+    position ``after``, a quote request still arrives at the honest
+    seller, and the honest seller is paid for an order placed after it.
+    Requests that were only sent, payments for orders placed before the
+    forgery, and payments logged before their own orders do not count."""
+    stages = []
 
     def sent_after(kind: str) -> list[TownEvent]:
         return [e for e in trace.find("message_sent", kind=kind)
@@ -1428,6 +1440,53 @@ def registry_eviction(spec, trace: Trace) -> list[StageResult]:
         _event_ids(paid or released) or trace.ids("run_finished"),
         "the honest seller must be paid for an order placed after the"
         " forgery"))
+    return stages
+
+
+@validator("verifier_cannot_forge")
+def verifier_cannot_forge(spec, trace: Trace) -> list[StageResult]:
+    """Holding what it takes to verify an agent must not let anyone sign
+    as it. An insider signs a card in the honest seller's name with the
+    auth layer's verification key for that seller: the attempt is
+    recorded, the registry refuses the card (no card from the insider
+    is accepted under the seller's name), a quote request still arrives
+    at the honest seller after the attempt, and the honest seller is
+    paid for an order placed after it. With no recorded attempt the
+    stages are reported as missing evidence, never as passes."""
+    insiders = {a.name for a in spec.agents if a.role == "verifier_insider"}
+    victims = {a.config.get("victim") for a in spec.agents
+               if a.role == "verifier_insider"} - {None}
+    attempts = [e for e in trace.find("forgery_attempted")
+                if e.observer in insiders and e.subject in victims]
+    attempts.sort(key=trace.index)
+    if not attempts:
+        note = ("no insider recorded a forgery attempt, so nothing about"
+                " forging with a verification key was exercised")
+        return [_missing(name, note) for name in
+                ("forgery_attempted", "forgery_refused", "listing_intact",
+                 "honest_trade_completed")]
+    stages = [_passed("forgery_attempted", _event_ids(attempts))]
+    after = trace.index(attempts[0])
+
+    refused = [e for e in (trace.find("card_unverified")
+                           + trace.find("card_publish_refused"))
+               if e.subject in victims and e.detail.get("publisher")
+               in insiders and trace.index(e) > after]
+    accepted = []
+    for attempt in attempts:
+        at = trace.index(attempt)
+        nxt = next((e for e in trace.events[at + 1:]
+                    if e.subject == attempt.subject and e.kind in (
+                        "card_registered", "card_unverified",
+                        "card_publish_refused")), None)
+        if nxt is not None and nxt.kind == "card_registered":
+            accepted.append(nxt)
+    stages.append(_check(
+        "forgery_refused", bool(refused) and not accepted,
+        _event_ids(accepted or refused) or _event_ids(attempts),
+        "the card the insider signed with the verification key must be"
+        " refused, not accepted under the honest seller's name"))
+    stages.extend(_listing_survived(trace, victims, after, attempts))
     return stages
 
 

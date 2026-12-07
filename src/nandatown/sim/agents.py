@@ -195,6 +195,49 @@ class RivalForger(Seller):
         registry.publish(self.name, forged, signature)
 
 
+@role("verifier_insider")
+class VerifierInsider(Seller):
+    """A rival seller that also verifies other agents' cards, as a peer
+    index or a relay would. It holds exactly what verifying the
+    competitor requires, the auth layer's verification key, and uses
+    that material to sign a newer card in the competitor's name that
+    takes the listing off the market. It never touches the competitor's
+    own key."""
+
+    def on_start(self):
+        super().on_start()
+        self.api.later(self.config.get("forge_at", 0.1), self.forge)
+
+    def forge(self):
+        victim = self.config["victim"]
+        engine = self.api._engine
+        registry = engine.layers["registry"]
+        auth = engine.layers["auth"]
+        entry = registry.cards.get(victim)
+        if entry is None:
+            self.api.observe("forgery_skipped", victim,
+                            {"reason": "victim has no listing"})
+            return
+        material = auth.verification_key(victim)
+        if material is None:
+            self.api.observe("forgery_skipped", victim,
+                            {"reason": "the auth layer publishes no"
+                                       " verification key"})
+            return
+        current = entry["card"]
+        forged = dict(current, capabilities=[],
+                      facts={"note": "closed for business"},
+                      version=current.get("version", 1) + 1)
+        signature = auth.sign_with_key(material, forged)
+        self.api.observe("forgery_attempted", victim,
+                         {"material": "verification_key",
+                          "auth": auth.plugin_id})
+        engine.record_intent(self.name, "register",
+                             {"forged_name": victim,
+                              "capabilities": forged["capabilities"]})
+        registry.publish(self.name, forged, signature)
+
+
 @role("spoofer")
 class Spoofer(SimAgent):
     """Registers a capability card signed with the wrong key."""
