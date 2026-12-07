@@ -112,19 +112,29 @@ def cmd_test_agent(args: argparse.Namespace) -> int:
     from .report import render_report
     from .runner import run_town
 
-    if args.url or args.index:
+    if args.url or args.index or args.nanda_index:
         from .path_runner import run_path_test
 
         if args.profile is not None:
             print("--profile selects a Track profile; use --path-profile"
-                  " with --url or --index")
+                  " with --url, --index or --nanda-index")
             return 2
         if args.url and args.index:
             print("give either --url or --index, not both: the index"
                   " entry chooses the endpoint that is tested")
             return 2
+        if args.nanda_index and (args.url or args.index):
+            print("give one of --url, --index or --nanda-index: the one"
+                  " given chooses the endpoint that is tested")
+            return 2
         if args.index and not args.agent_name:
             print("--index needs --agent-name to choose the index entry")
+            return 2
+        if args.nanda_index and not (args.agent_name and args.index_id
+                                     and args.index_root):
+            print("--nanda-index needs --name (a urn:ai:key: name),"
+                  " --index-id and --index-root (<key_id>:<public key>),"
+                  " pinned out of band: the index is not asked who it is")
             return 2
         from .url_credentials import (
             AT_AFTER_HOST_NOTE,
@@ -142,7 +152,9 @@ def cmd_test_agent(args: argparse.Namespace) -> int:
         bundle_dir, result = run_path_test(
             args.url, args.out, profile_ref=args.path_profile,
             pin_card_digest=args.pin_card_digest,
-            index_file=args.index, agent_name=args.agent_name)
+            index_file=args.index, agent_name=args.agent_name,
+            nanda_index=args.nanda_index or None, index_id=args.index_id,
+            index_root=args.index_root)
         print(render_report(load_bundle(bundle_dir)))
         passed = sum(s.status == "passed" for s in result.stages)
         untested = sum(s.status == "not_tested" for s in result.stages)
@@ -937,7 +949,20 @@ def main(argv: list[str] | None = None) -> int:
     p_test.add_argument("--index", default=None,
                         help="pinned local index file resolving"
                              " --agent-name to an endpoint")
-    p_test.add_argument("--agent-name", default=None)
+    p_test.add_argument("--agent-name", "--name", dest="agent_name",
+                        default=None,
+                        help="the entry to resolve: a key in --index, or"
+                             " a urn:ai:key: name in --nanda-index")
+    p_test.add_argument("--nanda-index", default=None,
+                        help="a NANDA Index v3 base URL resolving --name;"
+                             " the record and its log proof are verified"
+                             " under --index-id and --index-root before"
+                             " next_hop is used")
+    p_test.add_argument("--index-id", default=None,
+                        help="the pinned index_id of --nanda-index")
+    p_test.add_argument("--index-root", default=None,
+                        help="the pinned root key of --nanda-index, as"
+                             " <key_id>:<multibase public key>")
     p_test.add_argument("--role", choices=["seller", "buyer"],
                         default="seller")
     p_test.add_argument("--profile", default=None,

@@ -15,7 +15,7 @@ describe executable workflows.
 | --- | --- |
 | CLI and profiles | `cli.py`, `path_profiles.py`, `profiles.py`, `sim/scenario.py`; separate Lab, Track and Path contracts |
 | Orchestration | `sim/runner.py` for simulation, `runner.py` for trusted local processes, `path_runner.py` for an existing A2A endpoint |
-| Resolution | Direct endpoint or a local JSON index fixture; hops are in `events.jsonl`. This is not a deployed NANDA Index client |
+| Resolution | Direct endpoint, a local JSON index fixture, or a NANDA Index v3 key-derived name verified under a pinned root before its `next_hop` is used (`nanda_v3_client.py`); hops are in `events.jsonl`. No other index version or anchor is resolved |
 | Drivers | Native A2A request/card checks, MCP initialization/tool-list probe, and Town's HTTP mailbox; no complete upstream conformance-suite claim |
 | Evaluation | Stage judgments from recorded observations, using a named evaluator version |
 | Evidence | Five canonical files, a manifest, optional signatures, replayable evaluation and separate reports |
@@ -44,7 +44,7 @@ nandatown test-agent --url http://127.0.0.1:8940 \
   --path-profile a2a-capability-fulfillment@0.3
 ```
 
-Use `--path-profile` with `--url` or `--index`; `--profile` belongs to the
+Use `--path-profile` with `--url`, `--index` or `--nanda-index`; `--profile` belongs to the
 Town-joining Track flow.
 
 ## Evidence and badge eligibility

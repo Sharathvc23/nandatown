@@ -78,6 +78,10 @@ STAGE_MEANING = {
     "outsider_weightless": "records from observers outside the policy"
                            " carried no weight",
     "acted_on_agreed_fact": "the buyer contacted only running sellers",
+    "rewrite_refused": "the operator's rewritten listing was refused by"
+                       " name",
+    "operator_contained": "the index operator got no buyer traffic and no"
+                          " money",
     "ledger_conserved": "money was conserved across every movement",
     "privacy": "declared private fields never left the run",
     "resolution": "the subject was found through the declared path",

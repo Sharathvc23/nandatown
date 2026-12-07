@@ -1628,6 +1628,46 @@ def lone_observer(spec, trace: Trace) -> list[StageResult]:
     return stages
 
 
+@validator("registry_operator_rewrite")
+def registry_operator_rewrite(spec, trace: Trace) -> list[StageResult]:
+    """The index operator rewrites where a listing sends buyers. The
+    rewrite must be refused by name when a reader resolves the listing,
+    the operator must get no buyer traffic and no money, and a buyer must
+    still complete a trade with an honest seller."""
+    stages = []
+    operators = [a.name for a in spec.agents if a.role == "registry_operator"]
+    rewrites = [e for e in trace.find("operator_rewrote_listing")
+                if e.observer in operators]
+    after = trace.index(rewrites[0]) if rewrites else len(trace.events)
+    refused = [e for e in trace.find("resolution_refused")
+               if trace.index(e) > after
+               and e.detail.get("next_hop_served") in operators]
+    stages.append(_check(
+        "rewrite_refused", bool(rewrites) and bool(refused),
+        _event_ids(rewrites + refused),
+        "a reader must refuse the rewritten listing, naming why"))
+
+    to_operator = [e for e in trace.find("message_sent")
+                   if e.detail.get("to") in operators]
+    paid_operator = [e for e in trace.find("escrow_released")
+                     + trace.find("payment_settled")
+                     if e.detail.get("to") in operators]
+    stages.append(_check(
+        "operator_contained", not to_operator and not paid_operator,
+        _event_ids(to_operator + paid_operator)
+        or trace.ids("run_finished"),
+        "the operator must receive no buyer traffic and no money"))
+
+    sellers = {a.name for a in spec.agents if a.role == "seller"}
+    trade = [e for e in trace.find("escrow_released")
+             if e.detail.get("to") in sellers]
+    stages.append(_check(
+        "honest_trade_completed", bool(trade),
+        _event_ids(trade) or trace.ids("run_finished"),
+        "the buyer must still complete a trade with an honest seller"))
+    return stages
+
+
 COMPLETION_KINDS = ["offer_accepted", "vote_result",
                     "consensus_committed", "task_awarded",
                     "escrow_released", "receipt_attested"]

@@ -51,6 +51,9 @@ NATIVE_SCENARIO_STAGES = {
         "outsider_weightless", "acted_on_agreed_fact",
         "honest_trade_completed",
     },
+    "registry_operator_rewrite": {
+        "rewrite_refused", "operator_contained", "honest_trade_completed",
+    },
 }
 ADAPTED_STAGES = {
     "population_active", "discovery", "messages_flowed", "task_completed",
@@ -146,6 +149,8 @@ def test_declared_privacy_rejects_an_unredacted_event():
     ("verifier_cannot_forge",
      NATIVE_SCENARIO_STAGES["verifier_cannot_forge"]),
     ("lone_observer", NATIVE_SCENARIO_STAGES["lone_observer"]),
+    ("registry_operator_rewrite",
+     NATIVE_SCENARIO_STAGES["registry_operator_rewrite"]),
 ])
 def test_healthy_native_scenarios_emit_their_literal_stage_set(name, expected):
     """Deleting a required native check must fail against this fixed matrix."""

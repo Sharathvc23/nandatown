@@ -242,6 +242,84 @@ class VerifierInsider(Seller):
         registry.publish(self.name, forged, signature)
 
 
+@role("registry_operator")
+class RegistryOperator(Seller):
+    """The index host itself, diverting a seller's customers to itself.
+
+    It never registers a listing of its own. At ``rewrite_at`` it changes
+    where the victim's listing sends buyers, using only what an operator
+    holds: its storage, its log and, on a NANDA v3 index, its root key.
+    ``mode`` picks the forgery on a v3 index:
+
+    * ``append`` (default): mint and log a new record for the victim's
+      name pointing at the operator, reusing the victim's real evidence;
+    * ``rewrite_in_place``: overwrite the victim's logged record and
+      rebuild the tree over it;
+    * ``swap_key``: mint a record under the victim's name carrying the
+      operator's own key and an intent the operator signed itself.
+
+    On a registry without a log (``index.v1``, ``index.owned.v1``) it edits
+    the stored card in place, which is all an operator there has to do.
+    """
+
+    def on_start(self):
+        self.stock = self.config.get("stock", 10)
+        self.api.later(self.config.get("rewrite_at", 0.1), self.rewrite)
+
+    def rewrite(self):
+        engine = self.api._engine
+        registry = engine.layers["registry"]
+        victim = self.config["victim"]
+        entry = registry.cards.get(victim)
+        if entry is None:
+            self.api.observe("rewrite_skipped", victim,
+                            {"reason": "victim has no listing"})
+            return
+        engine.record_intent(self.name, "operator_rewrite",
+                             {"victim": victim,
+                              "mode": self.config.get("mode", "append")})
+        if not hasattr(registry, "append"):
+            entry["card"]["name"] = self.name
+            self.api.observe("operator_rewrote_listing", victim,
+                            {"next_hop": self.name, "mode": "storage"})
+            return
+        self._forge_v3(registry, entry["id"])
+
+    def _forge_v3(self, registry, nid):
+        from .. import nanda_v3 as v3
+
+        mode = self.config.get("mode", "append")
+        index = registry.latest[nid]
+        genuine = registry.entries[index]
+        evidence = registry.evidence[genuine["anchor"]["proof_ref"]]
+        body = {k: v for k, v in genuine.items() if k != "sig"}
+        body["next_hop"] = self.name
+        if mode == "swap_key":
+            own = registry._key_cls.from_private_bytes(bytes(range(32)))
+            intent = dict(evidence["intent"], next_hop=self.name,
+                          subject_key=v3.public_key_text(own),
+                          prev=v3.record_hash(genuine))
+            evidence = dict(evidence, intent=intent,
+                            subject_key=intent["subject_key"],
+                            subject_sig=v3.sign_intent(intent, own))
+            body["subject_key"] = intent["subject_key"]
+        if mode in ("append", "swap_key"):
+            body.update(seq=genuine["seq"] + 1,
+                        prev=v3.record_hash(genuine),
+                        anchor={"type": "key",
+                                "proof_ref": v3.evidence_hash(evidence)})
+            registry.append(v3.sign_record(body, registry.root), evidence)
+        elif mode == "rewrite_in_place":
+            forged = v3.sign_record(body, registry.root)
+            registry.entries[index] = forged
+            registry.leaves[index] = bytes.fromhex(v3.record_hash(forged))
+            registry.sth = registry._sign_head()
+        else:
+            raise ValueError(f"unknown registry_operator mode {mode!r}")
+        self.api.observe("operator_rewrote_listing", nid,
+                         {"next_hop": self.name, "mode": mode})
+
+
 @role("spoofer")
 class Spoofer(SimAgent):
     """Registers a capability card signed with the wrong key."""

@@ -80,7 +80,7 @@ That runs a Lab scenario instead: two sellers and a buyer discover each other th
 
 **The Track** runs separate participant processes against a SQLite-backed coordinator over real HTTP, with leases, fencing tokens, at-least-once delivery, and process crashes and restarts. Custom commands and plugins execute with the user's operating-system privileges: separate processes and state directories are not a sandbox for hostile code.
 
-**The Path** calls an already-running A2A endpoint, checks a versioned synthetic quote contract, and repeats the logical request to test its observed response. Town does not need the agent's model credentials. Direct URLs and a local JSON index fixture are supported; the fixture is not an integration with a deployed NANDA Index.
+**The Path** calls an already-running A2A endpoint, checks a versioned synthetic quote contract, and repeats the logical request to test its observed response. Town does not need the agent's model credentials. Direct URLs, a local JSON index fixture, and NANDA Index v3 key-derived names are supported. A v3 name is used only after its record and log proof verify under a root key you pin (`--nanda-index`, see [testing an existing agent](docs/testing-an-existing-agent.md)); the JSON fixture is not an integration with a deployed index.
 
 All three produce bundles for `report`, `verify`, `replay`, and `visualize`.
 Campaigns currently target Lab scenarios and Track profiles.
@@ -94,7 +94,7 @@ The Lab has twelve replaceable protocol layers. Track uses the mailbox contract 
 | transport | memory.v1 | delivers envelopes, injects drop, duplicate, delay, and rate faults |
 | communication | envelope.v1 | message envelopes, conversation ids, correlation |
 | identity | keys.v1 | per-agent keys and AgentFacts-style cards; `didkey.v1` gives each agent an Ed25519 key pair and puts its did:key on the card |
-| registry | index.v1 | the town's internal index: publish cards, look up capabilities |
+| registry | index.v1 | the town's internal index: publish cards, look up capabilities; `index.owned.v1` ties a listing to its key; `nanda-v3.v1` logs key-derived names before serving them and has every reader verify them, as NANDA Index v3 does |
 | auth (authorization) | hmac.v1 | signs and verifies messages and cards; forged senders fail; `ed25519.v1` verifies from the public key alone, so a verifier cannot sign |
 | trust | reputation.v1 | receipt-driven reputation with a public formula; `reputation.capped.v1` caps any one observer's influence |
 | payments | ledger.v1 | balances, transfers, escrow; money is conserved |
@@ -150,6 +150,8 @@ nandatown run auction --seed 7
 | verifier_cannot_forge_hmac | the same scenario with auth left at `hmac.v1`, where the verification key is the seller's own secret: the forged card is accepted as the owner's update, the listing disappears, and the run FAILS on purpose |
 | lone_observer | three accepted observers report two sellers' liveness, one of which has stopped running; one accepted observer and one outsider lie. With `evidence.observers.v1` and a 2-of-3 quorum the lie is outvoted, the outsider carries no weight, and the buyer trades only with the running seller |
 | lone_observer_single | the same scenario on the default `evidence.v1`, where the latest record is the fact whoever filed it: the lie filed last stands, the buyer contacts only the departed seller, and the run FAILS on purpose |
+| registry_operator_rewrite | the index operator points the honest seller's listing at itself; with `nanda-v3.v1` every reader verifies the record against the pinned root key and the subject's own signed intent, the forged record is refused by name, and the operator gets no traffic or money |
+| registry_operator_rewrite_owned | the same rewrite on `index.owned.v1`, which trusts the host that runs it: the buyer is diverted to the operator and pays it, and the run FAILS on purpose |
 
 Every scenario also gets two standing checks: the ledger conserved money across every movement, and no redacted field leaked into the exported records.
 
@@ -408,6 +410,8 @@ broke first?
 ```
 nandatown test-agent --url http://127.0.0.1:9999
 nandatown test-agent --index my-index.json --agent-name maya-seller --pin-card-digest sha256:...
+nandatown test-agent --nanda-index https://index.example --index-id urn:nanda-index:example \
+  --index-root root-1:u... --name urn:ai:key:u.../agent
 ```
 
 Your agent is already running; you migrate nothing and supply no model
