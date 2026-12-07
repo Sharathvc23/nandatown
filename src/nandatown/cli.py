@@ -149,8 +149,18 @@ def cmd_test_agent(args: argparse.Namespace) -> int:
         subject = Labeller().label(args.url) if args.url else args.agent_name
         print(f"nandatown {__version__}: path test of {subject} under"
               f" profile {args.path_profile}")
+        bearer = None
+        if args.bearer_env:
+            import os
+
+            bearer = os.environ.get(args.bearer_env) or None
+            if bearer is None:
+                print(f"--bearer-env {args.bearer_env}: that environment"
+                      " variable is unset or empty")
+                return 2
         bundle_dir, result = run_path_test(
             args.url, args.out, profile_ref=args.path_profile,
+            subject_bearer=bearer,
             pin_card_digest=args.pin_card_digest,
             index_file=args.index, agent_name=args.agent_name,
             nanda_index=args.nanda_index or None, index_id=args.index_id,
@@ -963,6 +973,10 @@ def main(argv: list[str] | None = None) -> int:
     p_test.add_argument("--index-root", default=None,
                         help="the pinned root key of --nanda-index, as"
                              " <key_id>:<multibase public key>")
+    p_test.add_argument("--bearer-env", default=None, metavar="VAR",
+                        help="name of an environment variable holding a"
+                             " bearer token the subject's ingress requires;"
+                             " sent to the subject only, never recorded")
     p_test.add_argument("--role", choices=["seller", "buyer"],
                         default="seller")
     p_test.add_argument("--profile", default=None,

@@ -34,12 +34,20 @@ def validate_response_budget(value: int | float) -> int:
 
 @contextmanager
 def a2a_client(base_url: str, http: httpx.Client | None,
-               timeout_seconds: float) -> Iterator[httpx.Client]:
+               timeout_seconds: float, *,
+               bearer: str | None = None) -> Iterator[httpx.Client]:
+    """A client for one subject. ``bearer`` is sent as an Authorization
+    header on every request this client makes, and on no other client;
+    redirects are never followed, so it cannot leave the subject's
+    origin. An injected ``http`` is the caller's seam and gets the header
+    set on it."""
+    headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     if http is not None:
+        http.headers.update(headers)
         yield http
     else:
         with httpx.Client(
-            base_url=base_url, timeout=timeout_seconds,
+            base_url=base_url, timeout=timeout_seconds, headers=headers,
             follow_redirects=False, trust_env=False,
             transport=httpx.HTTPTransport(retries=0, trust_env=False),
         ) as client:

@@ -370,6 +370,17 @@ class Scrubber:
                 self._pairs.append(pair)
         self._pairs.sort(key=lambda pair: len(pair[0]), reverse=True)
 
+    def withhold(self, secret: str, label: str) -> None:
+        """Replace a credential that is not part of any URL, such as a
+        bearer token sent in a header, wherever it appears verbatim."""
+        if not isinstance(secret, str) or len(secret) < 8:
+            raise ValueError("a withheld credential must be a string of at"
+                             " least 8 characters")
+        pair = (secret, label)
+        if pair not in self._pairs:
+            self._pairs.append(pair)
+        self._pairs.sort(key=lambda pair: len(pair[0]), reverse=True)
+
     def __call__(self, text: str) -> str:
         for secret, label in self._pairs:
             text = text.replace(secret, label)

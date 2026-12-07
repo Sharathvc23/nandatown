@@ -36,6 +36,7 @@ from .a2a_transport import (
     validate_response_budget,
 )
 from .path_profiles import (
+    ANSWER_EVALUATOR,
     DEFAULT_PATH_PROFILE, ORDER_CONFLICT_EVALUATOR, PATH_EVALUATOR,
     QUOTE_INTENT_EVALUATOR, QUOTE_INTENT_FIELDS, STRICT_PATH_EVALUATOR,
     STRICT_QUOTE_INTENT_EVALUATOR, PathProfile, get_path_profile,
@@ -54,11 +55,13 @@ PATH_EVALUATOR_VERSION = "path-0.2"
 STRICT_PATH_EVALUATOR_VERSION = "path-0.3"
 STRICT_QUOTE_INTENT_EVALUATOR_VERSION = "path-quote-intent-0.2"
 ORDER_CONFLICT_EVALUATOR_VERSION = "path-order-conflict-0.1"
+ANSWER_EVALUATOR_VERSION = "path-answer-0.1"
 
 STRICT_PATH_EVALUATORS = {
     STRICT_PATH_EVALUATOR,
     STRICT_QUOTE_INTENT_EVALUATOR,
     ORDER_CONFLICT_EVALUATOR,
+    ANSWER_EVALUATOR,
 }
 LEGACY_PATH_EVALUATORS = {
     PATH_EVALUATOR,
@@ -77,6 +80,8 @@ def path_evaluator_version(profile: PathProfile) -> str:
         return STRICT_QUOTE_INTENT_EVALUATOR_VERSION
     if profile.evaluator == ORDER_CONFLICT_EVALUATOR:
         return ORDER_CONFLICT_EVALUATOR_VERSION
+    if profile.evaluator == ANSWER_EVALUATOR:
+        return ANSWER_EVALUATOR_VERSION
     if profile.evaluator == QUOTE_INTENT_EVALUATOR:
         return "path-quote-intent-0.1"
     if profile.evaluator == PATH_EVALUATOR:
@@ -94,6 +99,46 @@ def _strict_path_semantics(profile: PathProfile) -> bool:
 
 def _quote_intent_semantics(profile: PathProfile) -> bool:
     return profile.evaluator in QUOTE_INTENT_EVALUATORS
+
+
+def _answer_semantics(profile: PathProfile) -> bool:
+    return profile.evaluator == ANSWER_EVALUATOR
+
+
+ANSWER_PREVIEW_CHARS = 200
+
+
+def _answer_stage(profile: PathProfile,
+                  fulfillment: TownEvent) -> StageResult:
+    """One answer to the question asked, in the declared shape.
+
+    Town checks the shape only: the object names the request_id it
+    answers, and its answer is a non-empty string within the profile's
+    limit. Whether the answer is true is not something Town can judge,
+    and the note says so rather than implying it."""
+    detail = fulfillment.detail
+    errors = []
+    expected_request_id = fulfillment.subject
+    if detail.get("request_id") != expected_request_id:
+        errors.append(f"expected request_id {expected_request_id!r},"
+                      f" observed {detail.get('request_id')!r}")
+    chars = detail.get("answer_chars")
+    limit = profile.expected["max_answer_chars"]
+    if detail.get("answer_type") != "str":
+        errors.append("answer: expected a string, observed"
+                      f" {detail.get('answer_type')!r}")
+    elif type(chars) is not int or not 0 < chars <= limit:
+        errors.append(f"answer: expected 1 to {limit} characters after"
+                      f" trimming, observed {chars!r}")
+    if errors:
+        return StageResult(name="semantic_result", status="failed",
+                           evidence=[fulfillment.event_id],
+                           note="; ".join(errors))
+    return StageResult(
+        name="semantic_result", status="passed",
+        evidence=[fulfillment.event_id],
+        note=f"one answer of {chars} characters bound to the request;"
+             " Town checks its shape, not whether it is true")
 
 
 # Subject values echoed into an event detail (card name and version, task
@@ -225,6 +270,8 @@ def _quote_intent_errors(profile: PathProfile, detail: dict[str, Any]) -> list[s
 
 def _semantic_fulfillment_stage(
         profile: PathProfile, fulfillment: TownEvent) -> StageResult:
+    if _answer_semantics(profile):
+        return _answer_stage(profile, fulfillment)
     detail = fulfillment.detail
     observed_total = detail.get("total_cents")
     expected_request_id = fulfillment.subject
@@ -604,6 +651,7 @@ def run_path_test(subject_url: str | None, out_dir: str,
                   index_root: str | None = None,
                   index_http: httpx.Client | None = None,
                   index_clock: datetime | None = None,
+                  subject_bearer: str | None = None,
                   ) -> tuple[str, EvidenceResult]:
     """Path-test one external A2A agent.
 
@@ -614,6 +662,11 @@ def run_path_test(subject_url: str | None, out_dir: str,
     before its next_hop is used. ``index_http`` replaces the index client
     and ``index_clock`` the verification time, both for replaying recorded
     index responses.
+
+    ``subject_bearer`` is a token the subject's own ingress requires (a
+    runtime that fronts its agents, for example). It is sent to the
+    subject only, never to the index, and its value is withheld from
+    every recorded event and intent; the bundle records that one was used.
     """
     from .a2a_adapter import (
         artifact_text, artifact_texts, fetch_card, invocation_target,
@@ -641,6 +694,8 @@ def run_path_test(subject_url: str | None, out_dir: str,
     nonce = uuid.uuid4().hex[:10]
     recorder = _Recorder(run_id)
     recorder.withhold_credentials_of(subject_url)
+    if subject_bearer is not None:
+        recorder.scrubber.withhold(subject_bearer, "[bearer withheld]")
     timeout = profile.limits.get("timeout_seconds", 15.0)
     response_budget = validate_response_budget(profile.limits.get(
         "max_response_bytes", DEFAULT_MAX_RESPONSE_BYTES))
@@ -661,7 +716,12 @@ def run_path_test(subject_url: str | None, out_dir: str,
         if url is not None:
             recorder.intend("town-requester", "fetch_card", {"url": url})
             try:
-                client = clients.enter_context(a2a_client(url, http, timeout))
+                if subject_bearer is not None:
+                    recorder.emit("town-requester", "subject_credential",
+                                  url, {"scheme": "bearer",
+                                        "value": "withheld"})
+                client = clients.enter_context(a2a_client(
+                    url, http, timeout, bearer=subject_bearer))
                 card = fetch_card(url, http=client,
                                   max_response_bytes=response_budget,
                                   timeout_seconds=timeout)
@@ -783,6 +843,15 @@ def run_path_test(subject_url: str | None, out_dir: str,
                         "total_cents": _echoed(fulfillment.get("total_cents")),
                         "request_id": _echoed(fulfillment.get("request_id")),
                         "content_digest": content_digest}
+                    if _answer_semantics(profile):
+                        answer = fulfillment.get("answer")
+                        detail["answer_type"] = type(answer).__name__
+                        if isinstance(answer, str):
+                            shown = scrub(answer.strip(), recorder.scrubber)
+                            detail["answer_chars"] = len(answer.strip())
+                            detail["answer_preview"] = _echoed(
+                                shown[:ANSWER_PREVIEW_CHARS]
+                                if isinstance(shown, str) else None)
                     if _quote_intent_semantics(profile):
                         detail["quote"] = {
                             field: _echoed(fulfillment[field])

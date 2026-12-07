@@ -20,6 +20,7 @@ STRICT_PATH_EVALUATOR = "path-evaluator@0.2"
 QUOTE_INTENT_EVALUATOR = "quote-intent-evaluator@0.1"
 STRICT_QUOTE_INTENT_EVALUATOR = "quote-intent-evaluator@0.2"
 ORDER_CONFLICT_EVALUATOR = "order-conflict-evaluator@0.1"
+ANSWER_EVALUATOR = "answer-evaluator@0.1"
 QUOTE_INTENT_FIELDS = ("sku", "color", "quantity", "merchant_id", "currency")
 
 
@@ -130,6 +131,26 @@ PATH_PROFILES: dict[str, PathProfile] = {
         limits={"timeout_seconds": 15.0,
                 "max_response_bytes": 1_048_576},
         evaluator=ORDER_CONFLICT_EVALUATOR,
+    ),
+    # An agent that answers questions, not one that fills orders. The
+    # answer is checked for shape only: one JSON object naming the
+    # request_id it answers, carrying a non-empty text answer within the
+    # limit. Whether the answer is true is not something Town can judge,
+    # and the evaluator says so. The duplicate resends the same
+    # request_id and must get the same answer back, so a retried question
+    # is not answered twice.
+    "a2a-answer@0.1": PathProfile(
+        profile_id="a2a-answer",
+        version="0.1",
+        protocol="a2a",
+        capability="answer",
+        request={"question": "What do you do, and how does an agent"
+                             " reach you?"},
+        expected={"terminal_fulfillments": 1, "max_answer_chars": 4000},
+        controlled_condition="duplicate_request",
+        limits={"timeout_seconds": 60.0,
+                "max_response_bytes": 1_048_576},
+        evaluator=ANSWER_EVALUATOR,
     ),
 }
 
