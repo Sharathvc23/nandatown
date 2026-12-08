@@ -15,6 +15,7 @@ to the subject.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -652,6 +653,7 @@ def run_path_test(subject_url: str | None, out_dir: str,
                   index_http: httpx.Client | None = None,
                   index_clock: datetime | None = None,
                   subject_bearer: str | None = None,
+                  subject_ca_file: str | None = None,
                   ) -> tuple[str, EvidenceResult]:
     """Path-test one external A2A agent.
 
@@ -667,6 +669,11 @@ def run_path_test(subject_url: str | None, out_dir: str,
     runtime that fronts its agents, for example). It is sent to the
     subject only, never to the index, and its value is withheld from
     every recorded event and intent; the bundle records that one was used.
+
+    ``subject_ca_file`` is the only set of trust roots for the subject's
+    TLS when given (an intercepting egress, a private CA). The bundle
+    records its sha256, so a reader can tell the run did not use the
+    default roots and which bundle it used instead.
     """
     from .a2a_adapter import (
         artifact_text, artifact_texts, fetch_card, invocation_target,
@@ -720,8 +727,15 @@ def run_path_test(subject_url: str | None, out_dir: str,
                     recorder.emit("town-requester", "subject_credential",
                                   url, {"scheme": "bearer",
                                         "value": "withheld"})
+                if subject_ca_file is not None:
+                    with open(subject_ca_file, "rb") as roots:
+                        roots_sha256 = hashlib.sha256(roots.read()).hexdigest()
+                    recorder.emit("town-requester", "subject_trust_roots",
+                                  url, {"source": "ca_file",
+                                        "sha256": roots_sha256})
                 client = clients.enter_context(a2a_client(
-                    url, http, timeout, bearer=subject_bearer))
+                    url, http, timeout, bearer=subject_bearer,
+                    ca_file=subject_ca_file))
                 card = fetch_card(url, http=client,
                                   max_response_bytes=response_budget,
                                   timeout_seconds=timeout)

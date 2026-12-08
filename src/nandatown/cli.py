@@ -160,7 +160,7 @@ def cmd_test_agent(args: argparse.Namespace) -> int:
                 return 2
         bundle_dir, result = run_path_test(
             args.url, args.out, profile_ref=args.path_profile,
-            subject_bearer=bearer,
+            subject_bearer=bearer, subject_ca_file=args.ca_file,
             pin_card_digest=args.pin_card_digest,
             index_file=args.index, agent_name=args.agent_name,
             nanda_index=args.nanda_index or None, index_id=args.index_id,
@@ -977,6 +977,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="name of an environment variable holding a"
                              " bearer token the subject's ingress requires;"
                              " sent to the subject only, never recorded")
+    p_test.add_argument("--ca-file", default=None, metavar="PEM",
+                        help="trust exactly these CA certificates for the"
+                             " subject's TLS (an intercepting egress, a"
+                             " private CA); its sha256 is recorded."
+                             " The environment is never read for one")
     p_test.add_argument("--role", choices=["seller", "buyer"],
                         default="seller")
     p_test.add_argument("--profile", default=None,

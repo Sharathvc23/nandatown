@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import ssl
 from contextlib import contextmanager
 from typing import Any, Iterator
 
@@ -35,12 +36,20 @@ def validate_response_budget(value: int | float) -> int:
 @contextmanager
 def a2a_client(base_url: str, http: httpx.Client | None,
                timeout_seconds: float, *,
-               bearer: str | None = None) -> Iterator[httpx.Client]:
+               bearer: str | None = None,
+               ca_file: str | None = None) -> Iterator[httpx.Client]:
     """A client for one subject. ``bearer`` is sent as an Authorization
     header on every request this client makes, and on no other client;
     redirects are never followed, so it cannot leave the subject's
     origin. An injected ``http`` is the caller's seam and gets the header
-    set on it."""
+    set on it.
+
+    ``ca_file`` replaces the default trust roots with exactly that bundle.
+    The environment is never read for one (``trust_env=False``), so a
+    TLS-intercepting egress is trusted only when the caller names its CA."""
+    if ca_file is not None and http is not None:
+        raise ValueError("a CA file applies to this module's own client,"
+                         " not to an injected one")
     headers = {"Authorization": f"Bearer {bearer}"} if bearer else {}
     if http is not None:
         http.headers.update(headers)
@@ -49,7 +58,10 @@ def a2a_client(base_url: str, http: httpx.Client | None,
         with httpx.Client(
             base_url=base_url, timeout=timeout_seconds, headers=headers,
             follow_redirects=False, trust_env=False,
-            transport=httpx.HTTPTransport(retries=0, trust_env=False),
+            transport=httpx.HTTPTransport(
+                retries=0, trust_env=False,
+                verify=(ssl.create_default_context(cafile=ca_file)
+                        if ca_file is not None else True)),
         ) as client:
             yield client
 
