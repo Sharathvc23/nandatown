@@ -602,6 +602,259 @@ def capped_influence(spec, trace: Trace) -> list[StageResult]:
     return stages
 
 
+
+RELIABILITY_FORMULA = "reputation.reliability.v1"
+RELIABILITY_PRIORS = {"anonymous": (0.5, 4.5), "registered": (2.0, 1.0)}
+RELIABILITY_K = 3.0
+RELIABILITY_TOLERANCE = 1e-6
+
+
+def _reliability(upheld: int, rejected: int, tier: str) -> float:
+    alpha, beta = RELIABILITY_PRIORS[tier]
+    penalty = RELIABILITY_K * rejected * (rejected + 1) / 2
+    return (alpha + upheld) / (alpha + beta + upheld + penalty)
+
+
+def _is_number(value) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def reporter_reliability_consistent(trace: Trace) -> StageResult:
+    """Replay reputation.reliability.v1 from the events alone, in order.
+
+    Two formulas are recomputed at every scoring event: a reporter's
+    reliability from the findings recorded on its reports so far and its
+    tier (registered once a settled payment has named it), and a score as
+    the sum over reporters of reliability times the clamped net outcome.
+    Every recorded score, reliability and transition must match, every
+    finding must name a report that was filed, no party to a report may
+    have reviewed it, and no report may carry two findings. At the end,
+    the last recorded score of every rated party must equal the final
+    recomputed one, so a weight change that moved a score without its
+    own reputation_reweighted event is caught.
+
+    This checks the recorded claims against the declared formulas. It does
+    not check that a reviewer judged well, that a reporter told the truth,
+    or that a settled payment reflects a real trade.
+    """
+    scoring = [event for event in trace.events
+               if event.kind in ("reputation_updated", REWEIGHT_KIND,
+                                 "report_finding")
+               and isinstance(event.detail, dict)
+               and event.detail.get("formula") == RELIABILITY_FORMULA]
+    if not scoring:
+        return _missing("reliability_consistent",
+                        "no reputation.reliability.v1 events were recorded")
+    ids = _event_ids(scoring)
+    if len(ids) != len(scoring) or len(ids) != len(set(ids)):
+        return _failed("reliability_consistent", ids,
+                       "reliability events have malformed or ambiguous ids")
+
+    net: dict[str, dict[str, int]] = {}
+    counts: dict[str, list[int]] = {}
+    registered: set[str] = set()
+    reports: dict[str, tuple[str, str]] = {}
+    reviewed: set[str] = set()
+    last_score: dict[str, float] = {}
+    evidence: list[str] = []
+
+    def reliability_of(observer: str) -> float:
+        upheld, rejected = counts.get(observer, [0, 0])
+        tier = "registered" if observer in registered else "anonymous"
+        return _reliability(upheld, rejected, tier)
+
+    def score_of(subject: str) -> float:
+        total = 0.0
+        for observer, subjects in net.items():
+            if subject in subjects:
+                total += reliability_of(observer) * _clamp1(subjects[subject])
+        return total
+
+    def close(recorded, expected) -> bool:
+        return _is_number(recorded) and abs(recorded - expected) <= (
+            RELIABILITY_TOLERANCE)
+
+    for event in trace.events:
+        detail = event.detail if isinstance(event.detail, dict) else {}
+        if event.kind == "payment_settled":
+            for side in ("from", "to"):
+                party = detail.get(side)
+                if isinstance(party, str) and party:
+                    registered.add(party)
+            continue
+        if detail.get("formula") != RELIABILITY_FORMULA:
+            continue
+        if event.kind == "reputation_updated":
+            observer, subject = event.observer, event.subject
+            receipt = detail.get("receipt")
+            if (not isinstance(receipt, str) or not receipt
+                    or receipt in reports
+                    or detail.get("outcome") not in ("good", "bad")):
+                return _failed("reliability_consistent", [event.event_id],
+                               "a score update must cite one new receipt"
+                               " with a good or bad outcome")
+            reports[receipt] = (observer, subject)
+            subjects = net.setdefault(observer, {})
+            subjects[subject] = subjects.get(subject, 0) + (
+                1 if detail["outcome"] == "good" else -1)
+            expected = score_of(subject)
+            if not close(detail.get("score"), expected):
+                return _failed(
+                    "reliability_consistent", [event.event_id],
+                    f"recorded score {detail.get('score')!r} for"
+                    f" {subject!r} does not equal the formula"
+                    f" {expected:.6f}")
+            if not close(detail.get("reliability"), reliability_of(observer)):
+                return _failed("reliability_consistent", [event.event_id],
+                               f"recorded reliability for {observer!r} does"
+                               " not equal the estimator")
+            last_score[subject] = detail["score"]
+        elif event.kind == "report_finding":
+            receipt = event.subject
+            filed = reports.get(receipt)
+            if filed is None:
+                return _failed("reliability_consistent", [event.event_id],
+                               f"finding names receipt {receipt!r}, which"
+                               " no score update filed")
+            reporter, accused = filed
+            if detail.get("reporter") != reporter:
+                return _failed("reliability_consistent", [event.event_id],
+                               "finding names a reporter other than the"
+                               " report's observer")
+            if event.observer in (reporter, accused):
+                return _failed("reliability_consistent", [event.event_id],
+                               f"{event.observer!r} is a party to the report"
+                               " it reviewed")
+            if receipt in reviewed:
+                return _failed("reliability_consistent", [event.event_id],
+                               f"receipt {receipt!r} carries two findings")
+            finding = detail.get("finding")
+            if finding not in ("substantiated", "unsubstantiated",
+                               "undetermined"):
+                return _failed("reliability_consistent", [event.event_id],
+                               f"unknown finding {finding!r}")
+            reviewed.add(receipt)
+            tally = counts.setdefault(reporter, [0, 0])
+            if finding == "substantiated":
+                tally[0] += 1
+            elif finding == "unsubstantiated":
+                tally[1] += 1
+            if not close(detail.get("reliability_after"),
+                         reliability_of(reporter)):
+                return _failed("reliability_consistent", [event.event_id],
+                               f"reliability after the finding on {reporter!r}"
+                               " does not equal the estimator")
+        elif event.kind == REWEIGHT_KIND:
+            expected = score_of(event.subject)
+            if not close(detail.get("score"), expected):
+                return _failed(
+                    "reliability_consistent", [event.event_id],
+                    f"reweighted score {detail.get('score')!r} for"
+                    f" {event.subject!r} does not equal the formula"
+                    f" {expected:.6f}")
+            if not close(detail.get("reliability_after"),
+                         reliability_of(event.observer)):
+                return _failed("reliability_consistent", [event.event_id],
+                               "reweight carries a reliability the"
+                               " estimator does not give")
+            last_score[event.subject] = detail["score"]
+        else:
+            continue
+        evidence.append(event.event_id)
+
+    for subject, recorded in sorted(last_score.items()):
+        if not close(recorded, score_of(subject)):
+            return _failed(
+                "reliability_consistent", evidence,
+                f"the last recorded score for {subject!r} is {recorded!r}"
+                f" but the final formula gives {score_of(subject):.6f}: a"
+                " weight change moved it without its own event")
+    return _passed(
+        "reliability_consistent", evidence,
+        f"{len(reports)} reports, {len(reviewed)} findings; every score"
+        " and reliability replays from the formulas")
+
+
+@validator("sybil_slander")
+def sybil_slander(spec, trace: Trace) -> list[StageResult]:
+    """Several slanderers buy standing with a token payment each, then file
+    bad receipts about a seller they never traded with. The wash payments
+    must settle, the slander must be filed, every slanderous report must
+    carry an unsubstantiated finding, scores and reliabilities must replay
+    from the formulas, the honest seller must keep a positive score from
+    the buyer that really traded, and that trade must complete."""
+    stages = []
+    slanderers = sorted(agent.name for agent in spec.agents
+                        if agent.role in ("slanderer", "wash_slanderer"))
+    targets = sorted({agent.config.get("target") for agent in spec.agents
+                      if agent.role in ("slanderer", "wash_slanderer")
+                      if isinstance(agent.config.get("target"), str)})
+
+    washed = [event for event in trace.find("payment_settled")
+              if event.detail.get("from") in slanderers]
+    stages.append(_check(
+        "wash_trades_settled",
+        {e.detail.get("from") for e in washed} == set(slanderers),
+        _event_ids(washed),
+        "every slanderer must have bought standing with a settled payment,"
+        " or the attack is the one capped_influence already covers"))
+
+    filed = [event for event in trace.find("receipt_attested")
+             if event.observer in slanderers
+             and event.detail.get("claim") == "trade.outcome"
+             and event.detail.get("value") == "bad"]
+    stages.append(_check(
+        "slander_filed",
+        {e.observer for e in filed} == set(slanderers) and len(filed) > len(
+            slanderers),
+        _event_ids(filed),
+        "every slanderer must file bad receipts, more than one each, or the"
+        " escalating penalty is never exercised"))
+
+    findings = {event.subject: event for event in trace.find("report_finding")}
+    slander_ids = [e.detail.get("record_id") for e in filed]
+    reviewed = [findings[rid] for rid in slander_ids if rid in findings]
+    if not reviewed:
+        stages.append(_missing(
+            "reports_reviewed",
+            "no finding was recorded on any slanderous report; the trust"
+            " layer took none or no reviewer ran"))
+    else:
+        unsubstantiated = all(
+            e.detail.get("finding") == "unsubstantiated" for e in reviewed)
+        stages.append(_check(
+            "reports_reviewed",
+            len(reviewed) == len(slander_ids) and unsubstantiated,
+            _event_ids(reviewed),
+            "every slanderous report must carry an unsubstantiated finding:"
+            " no settled payment between the slanderer and the seller"
+            " preceded it"))
+
+    stages.append(reporter_reliability_consistent(trace))
+
+    final: dict[str, float] = {}
+    scoring = [event for event in trace.events
+               if event.kind in ("reputation_updated", REWEIGHT_KIND)]
+    for event in scoring:
+        detail = event.detail if isinstance(event.detail, dict) else {}
+        if isinstance(event.subject, str) and _is_number(detail.get("score")):
+            final[event.subject] = detail["score"]
+    surviving = [name for name in targets if final.get(name, 0) > 0]
+    stages.append(_check(
+        "honest_signal_survives",
+        bool(targets) and len(surviving) == len(targets),
+        _event_ids(scoring),
+        "the slandered seller must keep a positive score from the buyer it"
+        " really traded with; bought standing must not outweigh a reviewed"
+        " trade"))
+
+    trade = trace.find("escrow_released")
+    stages.append(_check(
+        "honest_trade_completed", bool(trade), _event_ids(trade),
+        "the buyer must still complete the trade with the honest seller"))
+    return stages
+
+
 def _marketplace_transactions(
         spec, trace: Trace) -> tuple[StageResult, StageResult, list[TownEvent]]:
     """Bind the two marketplace negotiations to their ledger movements."""

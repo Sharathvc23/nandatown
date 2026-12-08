@@ -230,6 +230,67 @@ class Slanderer(SimAgent):
                            self.file_report)
 
 
+
+@role("bystander")
+class Bystander(SimAgent):
+    """Holds an account and a card and does nothing else: the confederate
+    a wash trade needs on its other side."""
+
+    def on_start(self):
+        self.api.register(["idle"])
+
+
+@role("wash_slanderer")
+class WashSlanderer(Slanderer):
+    """A slanderer that first buys standing: it pays a confederate a token
+    amount so that a settled payment names it, then files its bad receipts
+    about a seller it never traded with. Nothing is forged; the attack is
+    standing bought for cents, run under as many names as the attacker
+    cares to fund."""
+
+    def on_start(self):
+        self.api.register(["review"])
+        self.filed = 0
+        self.api.later(self.config.get("wash_at", 1.0), self.wash)
+        self.api.later(self.config.get("start_after", 3.0), self.file_report)
+
+    def wash(self):
+        self.api.pay(self.config["confederate"],
+                     self.config.get("wash_cents", 1),
+                     memo=f"wash-{self.name}")
+
+
+@role("report_reviewer")
+class ReportReviewer(SimAgent):
+    """Reviews each filed report once against what the town recorded and
+    records a finding: substantiated when a settled payment between the
+    reporter and the party it rated preceded the report, unsubstantiated
+    otherwise. The evidence is read, the finding is this agent's call, and
+    it is about the report's grounding, not the rated party's guilt. Under
+    a trust layer that takes no findings it records that and stands down."""
+
+    def on_start(self):
+        self.api.register(["review.reports"])
+        self.sweeps = 0
+        self.api.later(self.config.get("start_after", 0.5), self.sweep)
+
+    def sweep(self):
+        self.sweeps += 1
+        for report in self.api.pending_reports():
+            receipt_id = report["receipt_id"]
+            evidence = self.api.report_evidence(receipt_id)
+            if evidence["settled_between_parties"]:
+                self.api.review(receipt_id, "substantiated",
+                                "a settled payment between the reporter and"
+                                " the rated party preceded the report")
+            else:
+                self.api.review(receipt_id, "unsubstantiated",
+                                "no settled payment between the reporter and"
+                                " the rated party preceded the report")
+        if self.sweeps < self.config.get("sweeps", 10):
+            self.api.later(self.config.get("interval", 1.0), self.sweep)
+
+
 # -- auction -----------------------------------------------------------
 
 

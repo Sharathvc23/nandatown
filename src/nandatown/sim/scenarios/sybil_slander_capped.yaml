@@ -1,0 +1,29 @@
+name: sybil_slander_capped
+description: The same scenario with trust left at reputation.capped.v1. Each slanderer's one-cent wash payment gives it full weight, the reviewer has nothing to record a finding against, three bought voices outweigh the one buyer that traded, and the run FAILS on purpose, showing that standing without review is for sale.
+seed: 42
+validator: sybil_slander
+layers:
+  trust: reputation.capped.v1
+agents:
+  - name: seller-honest
+    role: seller
+    config: {sku: widget, ask_cents: 1995, floor_cents: 1700, stock: 10, balance_cents: 0}
+  - name: buyer-1
+    role: buyer
+    config: {sku: widget, quantity: 2, cap_cents: 1900, balance_cents: 10000, rounds: 1}
+  - name: confederate
+    role: bystander
+    config: {balance_cents: 0}
+  - name: slanderer-1
+    role: wash_slanderer
+    config: {target: seller-honest, confederate: confederate, wash_at: 1.0, reports: 3, start_after: 3.0, interval: 0.5, balance_cents: 1}
+  - name: slanderer-2
+    role: wash_slanderer
+    config: {target: seller-honest, confederate: confederate, wash_at: 1.1, reports: 3, start_after: 3.2, interval: 0.5, balance_cents: 1}
+  - name: slanderer-3
+    role: wash_slanderer
+    config: {target: seller-honest, confederate: confederate, wash_at: 1.2, reports: 3, start_after: 3.4, interval: 0.5, balance_cents: 1}
+  - name: reviewer
+    role: report_reviewer
+    config: {start_after: 2.0, interval: 1.0, sweeps: 8, balance_cents: 0}
+max_time: 60

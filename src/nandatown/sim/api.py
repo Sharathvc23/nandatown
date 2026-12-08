@@ -134,6 +134,35 @@ class TownAPI:
     def reputation(self, name: str) -> int:
         return self._engine.layers["trust"].score(name)
 
+    # -- review of reports ------------------------------------------------
+
+    def pending_reports(self) -> list[dict[str, Any]]:
+        """Reports with no finding yet. Empty under a trust layer that
+        takes no findings."""
+        pending = getattr(self._engine.layers["trust"], "pending", None)
+        return list(pending()) if callable(pending) else []
+
+    def report_evidence(self, receipt_id: str) -> dict[str, Any]:
+        """What the town recorded that bears on one report; a judgement
+        is not among it."""
+        return self._engine.layers["trust"].evidence_for(receipt_id)
+
+    def review(self, receipt_id: str, finding: str, reason: str) -> bool:
+        """Record a finding about one report's evidentiary standing. Under a
+        trust layer that takes no findings this records that fact and
+        returns False."""
+        trust = self._engine.layers["trust"]
+        self._engine.record_intent(self.name, "review",
+                                   {"receipt_id": receipt_id,
+                                    "finding": finding, "reason": reason})
+        record = getattr(trust, "finding", None)
+        if not callable(record):
+            self.observe("review_unsupported", receipt_id,
+                         {"trust": trust.plugin_id})
+            return False
+        record(self.name, receipt_id, finding, reason)
+        return True
+
     # -- coordination ---------------------------------------------------
 
     def announce(self, task_id: str, spec: dict[str, Any],

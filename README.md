@@ -96,7 +96,7 @@ The Lab has twelve replaceable protocol layers. Track uses the mailbox contract 
 | identity | keys.v1 | per-agent keys and AgentFacts-style cards |
 | registry | index.v1 | the town's internal index: publish cards, look up capabilities |
 | auth (authorization) | hmac.v1 | signs and verifies messages and cards; forged senders fail |
-| trust | reputation.v1 | receipt-driven reputation with a public formula; `reputation.capped.v1` caps any one observer's influence |
+| trust | reputation.v1 | receipt-driven reputation with a public formula; `reputation.capped.v1` caps any one observer's influence; `reputation.reliability.v1` weighs each reporter by its reviewed reliability, with an escalating penalty for reports a reviewer found baseless |
 | payments | ledger.v1 | balances, transfers, escrow; money is conserved |
 | coordination | contractnet.v1 | announce, bid, award, with late bids rejected |
 | negotiation | haggle.v1 | alternating offers to an auditable agreed price |
@@ -146,6 +146,8 @@ nandatown run auction --seed 7
 | capped_influence_uncapped_control | the same scenario with trust left at reputation.v1: the run FAILS on purpose, showing that one voice that never trades can bury an honest seller |
 | registry_eviction | a rival republishes the honest seller's card under its name with the wrong key; with `index.owned.v1` the forged card is refused, the honest listing survives, and the honest seller is paid |
 | registry_eviction_unowned | the same scenario on the default `index.v1`: the forged card replaces the verified one, the buyer only finds the rival, and the run FAILS on purpose |
+| sybil_slander | three slanderers each buy standing with a one-cent payment to a confederate, then file bad receipts about a seller they never traded with; a reviewer agent checks each report against the settled payments and records a finding, and with `reputation.reliability.v1` the honest seller's score from the buyer that really traded still stands |
+| sybil_slander_capped | the same scenario on `reputation.capped.v1`: a one-cent payment buys each voice full weight, there is no finding to record, three bought voices outweigh the one real buyer, and the run FAILS on purpose |
 
 Every scenario also gets two standing checks: the ledger conserved money across every movement, and no redacted field leaked into the exported records.
 

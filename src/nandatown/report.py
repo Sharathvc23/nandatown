@@ -61,6 +61,15 @@ STAGE_MEANING = {
     "honest_verified": "the honest card verified",
     "containment": "the spoofer got no traffic and no money",
     "honest_trade_completed": "the real trade still went through",
+    "wash_trades_settled": "every slanderer bought standing with a settled"
+                           " token payment",
+    "slander_filed": "the slanderers really filed their bad receipts",
+    "reports_reviewed": "a reviewer recorded an unsubstantiated finding on"
+                        " every slanderous report",
+    "reliability_consistent": "every score and reporter reliability replays"
+                              " from the declared formulas",
+    "honest_signal_survives": "the slandered seller kept a positive score"
+                              " from the buyer that really traded",
     "forgery_detected": "the forged card was recorded as unverified or"
                         " refused",
     "listing_intact": "a quote request reached the honest seller after"
